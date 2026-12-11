@@ -1,0 +1,6 @@
+{
+  "Table": { "prefix": "table", "body": ["[${1:name}]", "${2:key} = ${3:\"value\"}", "$0"], "description": "TOML table" },
+  "Array of tables": { "prefix": "tarr", "body": ["[[${1:name}]]", "${2:key} = ${3:\"value\"}", "$0"], "description": "TOML array of tables" },
+  "Inline table": { "prefix": "inline", "body": "${1:key} = { ${2:a} = ${3:1}, ${4:b} = ${5:2} }$0", "description": "TOML inline table" },
+  "Cargo package": { "prefix": "cargo", "body": ["[package]", "name = \"${1:crate}\"", "version = \"${2:0.1.0}\"", "edition = \"2021\"", "", "[dependencies]", "$0"], "description": "Cargo.toml skeleton" }
+}

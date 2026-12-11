@@ -188,8 +188,11 @@ export default async function uat(api) {
     return (await text()) === 'a\nb\nc' || await text();
   });
   await step('UAT Basic terminal: Ctrl+` runs a command and shows output', async () => {
-    await key('`', [CTRL]); await sleep(800); await type('echo uat-$((6*7))\n');
-    return (await until('return [...document.querySelectorAll(".term-out")].some((e) => e.textContent.includes("uat-42"))', 6000)) || await R('return document.querySelector(".term-out")?.textContent.slice(-200)');
+    await key('`', [CTRL]);
+    await until('return /\\S/.test(document.querySelector(".xterm-rows, .term-out")?.textContent || "")', 8000); // shell prompt is up
+    await R('document.querySelector(".xterm-helper-textarea, .term-in input")?.focus(); return true'); await type('echo uat-$((6*7))\n');
+    // ---- terminal: the Basic view is now the fallback; the integrated terminal renders through xterm.js
+    return (await until('return [...document.querySelectorAll(".term-out, .xterm-rows")].some((e) => e.textContent.includes("uat-42"))', 6000)) || await R('return document.querySelector(".term-out, .xterm-rows")?.textContent.slice(-200)');
   });
 
   // ---------------- J1: large file
@@ -408,6 +411,8 @@ export default async function uat(api) {
   await R(`(await import('/features/keyboard.mjs')).setLastMacro([]); return true`); // the sweep checks commands, not long macro runs
   await step('UAT command sweep: every command runs without throwing (text, Java, split, hex, empty states)', async () => {
     const NATIVE = ['compare.folders', 'compare.binary', 'compare.export', 'merge.save', 'merge.summary', 'git.refresh', 'file.open', 'file.openFolder', 'file.saveAs', 'edit.insertFile', 'workbench.backup', 'workbench.restore', 'file.revert', 'dev.reload', 'file.closeAll', 'file.closeOthers', 'file.close', 'file.reopenClosed', 'file.closeFolder', 'view.fullscreen', 'help.notices', 'terminal.external', 'tools.configure', 'workbench.keybindings', 'file.print', 'macro.toggleRecording', 'macro.startRecording', 'macro.stopRecording', 'view.alwaysOnTop', 'workbench.restore', 'file.saveAll', 'file.save', 'file.saveWithEncoding'];
+    NATIVE.push('extensions.installFromFolder', 'extensions.installFromZip'); // ---- extensions: open a native file dialog without a path argument
+    NATIVE.push('debug.stepInto'); // ---- debug: toggles full screen when no session is running
     const states = [
       ['javascript', `await a.wb.openAndShow(${JSON.stringify(J('tool.js'))}); a.wb.activeEditor().setSelection(new monaco.Selection(1, 1, 2, 5));`],
       ['java', `await a.wb.openAndShow(${JSON.stringify(J('src', 'main', 'java', 'com', 'acme', 'order', 'OrderService.java'))}); a.wb.activeEditor().setPosition({ lineNumber: 12, column: 10 });`],

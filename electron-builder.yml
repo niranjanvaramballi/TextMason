@@ -21,6 +21,23 @@ files:
   - node_modules/monaco-editor/ThirdPartyNotices.txt
   - node_modules/monaco-editor/package.json
   - "!**/*.map"
+  # ---- size: Monaco's dev/esm builds and translations, and packages the bundled min build already contains
+  - "!node_modules/monaco-editor/{dev,esm}/**"
+  - "!node_modules/monaco-editor/min/vs/nls/lang/**"
+  - "!node_modules/{dompurify,marked,@vscode,@types}/**"
+  - "!node_modules/**/{README*,CHANGELOG*,HISTORY*,*.d.ts,*.ts.map,test,tests,docs,example,examples,.github}"
+  # ---- terminal: xterm.js (served at /vendor/xterm*) and node-pty runtime files; prebuilds for the target platform/arch only
+  - node_modules/@xterm/xterm/{package.json,LICENSE,lib/xterm.mjs,css/xterm.css}
+  - node_modules/@xterm/addon-fit/{package.json,LICENSE,lib/addon-fit.mjs}
+  - node_modules/node-pty/{package.json,LICENSE,lib/**/*.js}
+  - node_modules/node-pty/prebuilds/${platform}-${arch}/**/*
+  - "!node_modules/node-pty/lib/**/*.test.js"
+  - "!node_modules/node-pty/**/*.pdb"
+asarUnpack:
+  - node_modules/node-pty/**/*
+npmRebuild: false           # node-pty is N-API: its prebuilds (and the Linux build/Release binary) load in Electron as-is
+electronLanguages: [en-US]
+compression: maximum
 asar: true
 electronFuses:              # TA-11 hardening
   runAsNode: false
@@ -75,3 +92,5 @@ linux:
   category: Development
   target: [AppImage]
   artifactName: "TextMason-${version}-linux-${arch}.${ext}"
+  files:                    # ---- terminal: node-pty has no Linux prebuilds; ship the binary built by npm install
+    - node_modules/node-pty/build/Release/pty.node

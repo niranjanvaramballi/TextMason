@@ -23,6 +23,10 @@ import { installBreadcrumbs } from './features/breadcrumbs.mjs';
 import { installJavaNav } from './features/javaNav.mjs';
 import { applyEditorConfig } from './features/editorconfig.mjs';
 import { applyDocClass, installDocClasses } from './features/docClasses.mjs';
+import { installSpellcheck } from './features/spellcheck.mjs'; // ---- spell check
+import { installExtensions } from './features/extensions.mjs'; // ---- extensions
+import { installDebug } from './features/debug.mjs'; // ---- debug
+import { installLsp } from './features/lsp.mjs'; // ---- lsp
 /* global monaco */
 
 export const runCommand = (id, args) => registry.run(id, args, { source: 'ui' });
@@ -37,8 +41,11 @@ export async function start() {
   buildActivityBar();
   wb.createGroup(); wb.focusGroup(0); wb.groups[0].el.classList.add('focused');
   installKeyboard(); installStatusbar(); installPalette(); installTextCommands(); installBookmarks();
-  installSidebar(); installPanel(); installSearch(); installTools(); installCustomEditors(); installCompare(); installDocClasses(); installMerge(); installGit(); installBreadcrumbs(); installJavaNav();
+  installSidebar(); installPanel(); installSearch(); installTools(); installCustomEditors(); installCompare(); installDocClasses(); installSpellcheck(); installMerge(); installGit(); installBreadcrumbs(); installJavaNav();
   registerCoreCommands(); wireEvents(); installSashes(); installDragDrop();
+  installExtensions(); // ---- extensions
+  installDebug(); // ---- debug
+  installLsp(); // ---- lsp
   const kb = await invoke('store:get', 'keybindings'); keybindings.load(Array.isArray(kb) ? kb : []); pushKeymapToMenu();
   await loadUserLanguages(); await loadSnippets();
   applyLayout();
@@ -50,7 +57,7 @@ export async function start() {
 function pushKeymapToMenu() { const m = {}; for (const [id, keys] of keybindings.byCommand) m[id] = keys[0]; invoke('menu:setKeymap', m); }
 
 // ------------------------------------------------------------------ layout
-const VIEWS = [['explorer', 'files', 'Explorer'], ['search', 'search', 'Search'], ['outline', 'outline', 'Outline / Function List'], ['git', 'git', 'Source Control'], ['clips', 'clips', 'Clip Library'], ['macros', 'macro', 'Macros & Tools']];
+const VIEWS = [['explorer', 'files', 'Explorer'], ['search', 'search', 'Search'], ['outline', 'outline', 'Outline / Function List'], ['git', 'git', 'Source Control'], ['debug', 'debug', 'Run and Debug'] /* ---- debug */,['clips', 'clips', 'Clip Library'], ['macros', 'macro', 'Macros & Tools']];
 function buildActivityBar() {
   const bar = document.getElementById('activitybar');
   for (const [id, ic, title] of VIEWS) bar.append(el('button', { 'data-view': id, title, 'aria-label': title, html: icon(ic), onclick: () => toggleView(id) }));

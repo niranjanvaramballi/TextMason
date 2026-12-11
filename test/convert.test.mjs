@@ -115,8 +115,9 @@ test('FR-GIT-002 status parsing (porcelain v1 -z)', () => {
 });
 
 test('FR-GIT-006 log, name-status and branch parsing; safe revisions', () => {
-  const log = G.parseLog('h1\x1fs1\x1fAnn\x1f2024-01-01T00:00:00Z\x1ffix: a\x1e\nh2\x1fs2\x1fBob\x1f2024-01-02T00:00:00Z\x1e');
-  assert.deepEqual(log, [{ hash: 'h1', short: 's1', author: 'Ann', date: '2024-01-01T00:00:00Z', subject: 'fix: a' }, { hash: 'h2', short: 's2', author: 'Bob', date: '2024-01-02T00:00:00Z', subject: '' }]);
+  const h1 = '1'.repeat(40); const h2 = 'a'.repeat(64); // SHA-1 and SHA-256 repositories
+  const log = G.parseLog([h1, 's1', 'Ann', '2024-01-01T00:00:00Z', 'fix: a', h2, 's2', 'Bob', '2024-01-02T00:00:00Z', ''].join('\0') + '\0');
+  assert.deepEqual(log, [{ hash: h1, short: 's1', author: 'Ann', date: '2024-01-01T00:00:00Z', subject: 'fix: a' }, { hash: h2, short: 's2', author: 'Bob', date: '2024-01-02T00:00:00Z', subject: '' }]);
   assert.deepEqual(G.parseNameStatusZ('M\0a.txt\0R100\0old\0new\0D\0gone\0'), [{ status: 'M', orig: null, path: 'a.txt' }, { status: 'R', orig: 'old', path: 'new' }, { status: 'D', orig: null, path: 'gone' }]);
   assert.deepEqual(G.parseBranches('refs/heads/main\x1f*\nrefs/heads/feat/x\x1f \nrefs/remotes/origin/HEAD\x1f \nrefs/remotes/origin/main\x1f \n'), [
     { name: 'main', current: true, remote: false }, { name: 'feat/x', current: false, remote: false }, { name: 'origin/main', current: false, remote: true }]);

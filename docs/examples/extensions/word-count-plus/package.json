@@ -1,0 +1,20 @@
+{
+  "name": "word-count-plus",
+  "publisher": "textmason-samples",
+  "version": "1.0.0",
+  "displayName": "Word Count Plus",
+  "description": "Live word count in the status bar, a Count Words command and word completions from the current document.",
+  "main": "extension.js",
+  "engines": { "textmason": "^0.1.0" },
+  "activationEvents": ["onStartup"],
+  "permissions": [],
+  "contributes": {
+    "commands": [{ "id": "wordCountPlus.count", "title": "Count Words", "category": "Word Count" }],
+    "menus": { "editor/context": [{ "command": "wordCountPlus.count", "group": "word-count" }] },
+    "keybindings": [{ "command": "wordCountPlus.count", "key": "Ctrl+K W" }],
+    "settings": [
+      { "key": "wordCountPlus.minWordLength", "type": "number", "default": 1, "description": "Words shorter than this are not counted." },
+      { "key": "wordCountPlus.completionMinLength", "type": "number", "default": 4, "description": "Shortest word offered as a completion." }
+    ]
+  }
+}

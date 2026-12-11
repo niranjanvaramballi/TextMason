@@ -10,6 +10,22 @@
 
 The result is written to `reports/verify-summary.json`. Every `dist:*` script runs the gate first. electron-builder also runs `build/require-verified.cjs` before packing and refuses to build if the last gate did not pass or if anything in `src/` or `test/` changed after it started. The NSIS and MSI steps below repackage electron-builder output, so they are covered too. On Linux without a display the gate uses `xvfb-run`.
 
+## Packaging and code signing
+
+`npm run release` runs the release gate, then `scripts/package.mjs`, which protects the code, builds every target, signs all binaries, builds the installers, signs the installers, and verifies the signatures. `npm run package -- win` (or `linux`, `mac`) builds one target; it still needs a passing gate.
+
+Signing is configured with environment variables. Without them, the build is unsigned (Windows) or ad-hoc signed (macOS) and prints a warning. Set `TEXTMASON_REQUIRE_SIGNING=1` for public releases so that missing credentials stop the build.
+
+| Platform | What you need | Variables |
+|---|---|---|
+| Windows (Authenticode) | An OV or EV code-signing certificate exported as `.pfx` | `TEXTMASON_WIN_PFX`, `TEXTMASON_WIN_PFX_PASSWORD`, optional `TEXTMASON_TIMESTAMP_URL` |
+| macOS (Developer ID) | Apple Developer Program membership; a "Developer ID Application" certificate exported as `.p12` | `TEXTMASON_MAC_P12`, `TEXTMASON_MAC_P12_PASSWORD` |
+| macOS notarization | An App Store Connect API key, encoded with `rcodesign encode-app-store-connect-api-key` | `TEXTMASON_NOTARY_KEY` |
+
+Windows signing uses `signtool` on Windows and `osslsigncode` on Linux or macOS. It signs `TextMason.exe` and every `.dll` and `.node` file in the app, then the `.exe` and `.msi` installers. EV certificates on hardware tokens and Azure Trusted Signing need a Windows machine with `signtool` and the token driver or Azure CLI; run `npm run package -- win` there. macOS signing and notarization use `rcodesign`, which works from any OS. It applies the hardened runtime and `build/entitlements.mac.plist`, notarizes, and staples the ticket.
+
+Both paths were tested with throwaway self-signed certificates: the signatures are applied and verify. A real certificate is needed for SmartScreen and Gatekeeper to trust the app.
+
 ## Prerequisites
 Node.js 22, npm, and the OS you are building for. electron-builder downloads the Electron binaries and packaging tools automatically.
 

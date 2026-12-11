@@ -6,14 +6,16 @@ import { registry } from '../commands.mjs';
 import { state, emitter } from '../state.mjs';
 import { toast } from '../ui.mjs';
 import * as wb from '../workbench.mjs';
+import { lspHandles } from './lsp.mjs';
 /* global monaco */
 
 const shadows = new Map(); // uri string -> model (LRU, max 20)
-async function ensureModel(path) {
+/** Model for a definition target that is not open, so Monaco can peek it (shared with the LSP bridge). */
+export async function ensureModel(path, language = 'java') {
   const uri = monaco.Uri.file(path); let m = monaco.editor.getModel(uri);
   if (m) { if (shadows.has(uri.toString())) { shadows.delete(uri.toString()); shadows.set(uri.toString(), m); } return m; }
   const text = await invoke('fs:readText', path).catch(() => null); if (text == null) return null;
-  m = monaco.editor.getModel(uri) || monaco.editor.createModel(text, 'java', uri);
+  m = monaco.editor.getModel(uri) || monaco.editor.createModel(text, language, uri);
   shadows.set(uri.toString(), m);
   while (shadows.size > 20) { const [k, old] = shadows.entries().next().value; shadows.delete(k); if (!wb.groups.some((g) => g.editor.getModel() === old) && ![...wb.docs.values()].some((d) => d.model === old)) old.dispose(); }
   return m;
@@ -23,7 +25,7 @@ emitter.on('shadow:adopt', (uri) => shadows.delete(uri));
 export function installJavaNav() {
   monaco.languages.registerDefinitionProvider('java', {
     async provideDefinition(model, position) {
-      if (!state.settings['java.navigation.enabled']) return null;
+      if (!state.settings['java.navigation.enabled'] || lspHandles(model, 'definitionProvider')) return null; // jdtls answers instead
       const w = model.getWordAtPosition(position); if (!w) return null;
       const line = model.getLineContent(position.lineNumber);
       const before = line.slice(0, w.startColumn - 1);

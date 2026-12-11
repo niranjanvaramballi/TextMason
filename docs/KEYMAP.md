@@ -12,6 +12,7 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+D` | Add Next Occurrence | `editor.action.addSelectionToNextFindMatch` |
 | `Ctrl+K F` | Advanced Find / Replace… | `search.advanced` |
 | `Alt+Shift+B` | Block Select Mode | `edit.toggleBlockSelect` |
+| `Ctrl+T` | Characters | `edit.transposeChars` |
 | `Ctrl+Shift+F2` | Clear Bookmarks | `bookmark.clear` |
 | `Ctrl+K L` | Clip Library | `view.clips` |
 | `Ctrl+K V` | Clone Document to Other Group | `view.clone` |
@@ -22,6 +23,7 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `F1` | Command Palette… | `workbench.commandPalette` |
 | `Ctrl+K C` | Compare Two Documents… | `compare.two` |
 | `Ctrl+K D` | Compare with Saved | `compare.withSaved` |
+| `F5` | Continue / Pause | `debug.continue` |
 | `Ctrl+K T` | Date/Time | `edit.insertDateTime` |
 | `Ctrl+Shift+K` | Delete Line | `editor.action.deleteLines` |
 | `Ctrl+K I` | Document Statistics | `view.stats` |
@@ -35,7 +37,6 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+Shift+[` | Fold | `editor.fold` |
 | `Ctrl+K Ctrl+0` | Fold All | `editor.foldAll` |
 | `Shift+Alt+F` | Format Document | `editor.action.formatDocument` |
-| `F11` | Full Screen | `view.fullscreen` |
 | `F12` | Go to Definition | `editor.action.revealDefinition` |
 | `Ctrl+K Ctrl+Q` | Go to Last Edit Location | `nav.lastEdit` |
 | `Ctrl+G` | Go to Line… | `nav.gotoLine` |
@@ -47,7 +48,10 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+Enter` | Insert Line Below | `editor.action.insertLineAfter` |
 | `Ctrl+Shift+J` | Join Lines | `text.joinLines` |
 | `Ctrl+K Ctrl+S` | Keyboard Shortcuts | `workbench.keybindings` |
+| `Ctrl+K Ctrl+L` | Lines | `edit.transposeLines` |
 | `Ctrl+U` | lowercase | `text.lower` |
+| `Shift+F12` | lsp.references | `lsp.references` |
+| `F2` | lsp.rename | `lsp.rename` |
 | `Ctrl+K P` | Markdown / HTML Preview | `view.preview` |
 | `Alt+Down` | Move Line Down | `editor.action.moveLinesDownAction` |
 | `Ctrl+Shift+Down` | Move Line Down | `editor.action.moveLinesDownAction` |
@@ -72,10 +76,12 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+P` | Quick Open… | `workbench.quickOpen` |
 | `Ctrl+Y` | Redo | `edit.redo` |
 | `Ctrl+Shift+Z` | Redo | `edit.redo` |
+| `Ctrl+K Ctrl+P` | Reflow to Wrap Column | `text.reflowParagraph` |
 | `Ctrl+Shift+T` | Reopen Closed File | `file.reopenClosed` |
 | `Ctrl+H` | Replace | `editor.action.startFindReplaceAction` |
 | `Ctrl+Shift+H` | Replace in Files… | `search.replaceInFiles` |
 | `Ctrl+0` | Reset Zoom | `view.zoomReset` |
+| `Ctrl+Shift+F5` | Restart Debugging | `debug.restart` |
 | `Ctrl+1` | Run User Tool 1 | `tools.run1` |
 | `Ctrl+2` | Run User Tool 2 | `tools.run2` |
 | `Ctrl+3` | Run User Tool 3 | `tools.run3` |
@@ -91,11 +97,16 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+K Ctrl+Shift+S` | Sort Lines… | `text.sortDialog` |
 | `Ctrl+\` | Split Editor | `view.split` |
 | `Ctrl+Shift+R` | Start/Stop Macro Recording | `macro.toggleRecording` |
+| `F11` | Step Into | `debug.stepInto` |
+| `Shift+F11` | Step Out | `debug.stepOut` |
+| `F10` | Step Over | `debug.stepOver` |
+| `Shift+F5` | Stop Debugging | `debug.stop` |
 | `Ctrl+Shift+Tab` | Switch Document (backwards) | `workbench.switchDocumentBack` |
 | `Ctrl+Tab` | Switch Document… | `workbench.switchDocument` |
 | `Ctrl+K Y` | Synchronized Scrolling | `view.syncScroll` |
 | `Shift+Alt+A` | Toggle Block Comment | `editor.action.blockComment` |
 | `Ctrl+F2` | Toggle Bookmark | `bookmark.toggle` |
+| `F9` | Toggle Breakpoint | `debug.toggleBreakpoint` |
 | `Ctrl+/` | Toggle Line Comment | `editor.action.commentLine` |
 | `Insert` | Toggle Overtype | `edit.toggleOvertype` |
 | `Ctrl+J` | Toggle Panel | `view.togglePanel` |
@@ -107,8 +118,9 @@ Ctrl+Alt+<letter> combinations are avoided because they type characters (AltGr) 
 | `Ctrl+K Ctrl+J` | Unfold All | `editor.unfoldAll` |
 | `Ctrl+Shift+U` | UPPERCASE | `text.upper` |
 | `Alt+Z` | Word Wrap | `view.wordWrap` |
+| `Ctrl+K Ctrl+T` | Words | `edit.transposeWords` |
 | `Ctrl+=` | Zoom In | `view.zoomIn` |
 | `Ctrl+Shift+=` | Zoom In | `view.zoomIn` |
 | `Ctrl+-` | Zoom Out | `view.zoomOut` |
 
-**Mouse:** Ctrl+Click on a Java type, method or field jumps to its declaration (hover with Ctrl to peek). Alt+Click adds a cursor. Alt+Shift+drag makes a column selection (or turn on Block Select Mode with Alt+Shift+B to make plain drags rectangular). Click the glyph margin to toggle a bookmark. Ctrl+mouse wheel zooms.
+**Mouse:** Ctrl+Click on a Java type, method or field jumps to its declaration (hover with Ctrl to peek). Alt+Click adds a cursor. Alt+Shift+drag makes a column selection (or turn on Block Select Mode with Alt+Shift+B to make plain drags rectangular). Click the glyph margin to toggle a breakpoint; Ctrl+Click it to toggle a bookmark. Ctrl+mouse wheel zooms.

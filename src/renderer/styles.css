@@ -216,7 +216,61 @@ body.dragging-files .drop-hint { display: block; }
 .icon-btn.small-text { font-size: 13px; width: 20px; height: 20px; line-height: 1; padding: 0; }
 .err.small { color: var(--danger); }
 
+/* ---- git */
+.git-head { display: flex; align-items: center; gap: 4px; } .git-head .git-sync { margin-left: auto; font-family: var(--font-mono); }
+.git-state { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 10px; padding: 6px 8px; border-left: 3px solid var(--warn); background: var(--bg-2); font-size: 12px; } .git-state span { flex: 1; }
+.git-commit { padding: 6px 10px; } .git-msg { width: 100%; box-sizing: border-box; resize: vertical; min-height: 54px; font: inherit; }
+.git-commit-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; } .git-commit-row .check { margin: 0; font-size: 12px; }
+.git-graph { flex: 1; overflow: auto; } .git-graph-row { display: flex; align-items: center; gap: 8px; height: 24px; padding-right: 10px; cursor: pointer; white-space: nowrap; }
+.git-graph-row:hover, .git-graph-row:focus { background: var(--bg-hover); outline: none; } .git-lanes { flex: none; height: 24px; } .git-lanes svg { display: block; }
+.git-subject { flex: 1; overflow: hidden; text-overflow: ellipsis; } .git-subject.dropped { text-decoration: line-through; color: var(--fg-dim); }
+.git-ref { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 9px; font-size: 11px; line-height: 16px; color: var(--accent); }
+.git-ref.head { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); } .git-ref.tag { color: var(--warn); }
+.git-rebase { flex: 1; overflow: auto; padding: 6px 10px; } .git-rebase-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .git-rebase-row select { width: 90px; } .git-rebase-row .input:not(select) { flex: 1; }
+.git-blame-text { color: var(--fg-dim) !important; font-style: italic; opacity: .75; }
+.git-progress { color: var(--accent); }
+
 /* ---- breadcrumbs (FR-WS-009) */
 .breadcrumbs { flex: none; height: 22px; display: flex; align-items: center; gap: 4px; padding: 0 10px; font-size: 12px; color: var(--fg-dim); background: var(--bg); border-bottom: 1px solid var(--border); overflow: hidden; white-space: nowrap; }
 .bc-item { cursor: pointer; background: none; border: 0; padding: 0 2px; font: inherit; color: inherit; border-radius: 3px; } .bc-item:focus-visible { outline: 1px solid var(--accent); } .bc-item:hover { color: var(--fg); text-decoration: underline; } .bc-item.file { color: var(--fg); } .bc-item.sym { color: var(--accent); }
 .bc-sep { opacity: .6; }
+
+/* ---- extensions */
+.ext-row .badge.ext-active { color: var(--ok); } .ext-row .badge.ext-failed, .ext-row .badge.ext-crashed, .ext-row .badge.ext-invalid { color: var(--danger); } .ext-row .badge.ext-disabled { opacity: .6; }
+.ext-details { padding: 4px 10px 2px 18px; border-bottom: 1px solid var(--border); line-height: 1.5; word-break: break-word; }
+.ext-details .btn-row { margin: 6px 0; }
+.ext-confirm .ext-perms { margin: 4px 0 8px; padding-left: 18px; } .ext-confirm .warn { color: var(--warn); }
+.ext-output { flex: 1; margin: 0; padding: 4px 10px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.toast.warn { border-left-color: var(--warn); }
+
+/* ---- terminal */
+.xterm-view { position: absolute; inset: 0; padding: 4px 0 0 10px; display: none; background: var(--bg); }
+.xterm-view.active { display: block; }
+.xterm-view .xterm { height: 100%; }
+.xterm-view .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+.term-notice { color: var(--warn); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ---- debug */
+.tm-bp::before { content: ''; display: block; width: 10px; height: 10px; margin: 4px 0 0 4px; border-radius: 50%; background: var(--danger); }
+.tm-bp.tm-bp-off::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-dim); }
+.tm-bp.tm-bp-unverified::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--danger); }
+.tm-bp.tm-bp-cond::before { border-radius: 2px; box-shadow: inset 0 -3px 0 var(--bg); }
+.tm-bp.tm-bp-log::before { border-radius: 0; transform: rotate(45deg) scale(.85); }
+.tm-debug-arrow::after { content: ''; display: block; margin: 3px 0 0 6px; border: 6px solid transparent; border-left: 9px solid var(--warn); width: 0; height: 0; }
+.tm-debug-line { background: color-mix(in srgb, var(--warn) 22%, transparent); }
+.debug-toolbar { position: fixed; top: 3px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; gap: 2px; padding: 2px 4px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.debug-toolbar[hidden] { display: none; }
+.debug-toolbar .icon-btn { width: 26px; height: 24px; color: var(--fg); }
+.debug-toolbar .icon-btn:disabled { opacity: .4; cursor: default; background: none; }
+.debug-toolbar [data-cmd="debug.continue"] { color: var(--ok); } .debug-toolbar [data-cmd="debug.stop"] { color: var(--danger); }
+body.debugging #statusbar { background: var(--warn); color: var(--accent-fg); }
+body.debugging #statusbar .sb.click:hover { background: rgba(0,0,0,.12); color: inherit; }
+.dbg-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.dbg-bar .input { flex: 1; min-width: 0; padding: 3px 6px; }
+.dbg-sec { padding-bottom: 4px; }
+.dbg-var .dbg-name { color: var(--accent); flex: none; } .dbg-var .dbg-val { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono, monospace); font-size: 12px; flex: 1; }
+.dbg-bp.unverified .label { color: var(--fg-dim); text-decoration: line-through; }
+.row-item.check { margin: 0; padding-left: 8px; }
+.dbg-console-out { flex: 1; overflow: auto; padding: 4px 0; font-size: 12.5px; }
+.dbg-repl { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-top: 1px solid var(--border); flex: none; }
+.dbg-repl .input { flex: 1; }
+.dbg-tree { padding-left: 6px; }

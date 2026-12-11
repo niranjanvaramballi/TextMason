@@ -61,10 +61,43 @@ export const output = {
   },
 };
 
-// ---- Terminal (Basic, FR-X04 P1)
+// ---- Terminal: xterm.js on a real PTY (features/xterm.mjs). The Basic line-mode terminal below is the fallback
+// when node-pty cannot load in the main process.
+let pty = null; let mode = null; let creating = null;
 const terms = new Map(); let activeTerm = null;
 function termView() { return tabs.get('terminal').view; }
-async function newTerminal({ cwd } = {}) {
+function terminalMode() {
+  return mode ||= (async () => {
+    const tv = termView(); const notice = tv.querySelector('.term-notice');
+    try {
+      const info = await invoke('pty:info');
+      if (!info.available) throw new Error(info.error);
+      const { XtermPanel } = await import('./xterm.mjs');
+      pty = new XtermPanel({ host: tv.querySelector('.term-host'), select: document.getElementById('term-select'), info, openAt, onEmpty: () => document.body.classList.add('no-panel') });
+      tv.querySelector('.term-shell-pick').hidden = false;
+      return 'pty';
+    } catch (e) {
+      notice.textContent = `Full terminal unavailable (${e.message}); using the Basic line-mode terminal.`;
+      return 'basic';
+    }
+  })();
+}
+async function newTerminal(opts = {}) {
+  const run = async () => {
+    const m = await terminalMode(); showPanel('terminal');
+    if (m === 'pty') { try { await pty.create(opts); } catch (e) { toast('Could not start terminal: ' + e.message, 'err'); } } else await newBasicTerminal(opts);
+  };
+  creating = run(); try { await creating; } finally { creating = null; }
+}
+function ensureTerminal() {
+  if (creating) return;
+  if (pty ? pty.size : terms.size) return pty ? pty.focus() : terms.get(activeTerm)?.input.focus();
+  newTerminal();
+}
+const terminalFocused = () => !!document.activeElement?.closest?.('[data-panel="terminal"]');
+function killTerminal() { if (pty) pty.kill(); else if (activeTerm) invoke('term:kill', activeTerm); }
+
+async function newBasicTerminal({ cwd } = {}) {
   const { id, shell } = await invoke('term:create', { cwd: cwd || state.folder || undefined });
   const out = el('div', { class: 'term-out', tabindex: '0' });
   const input = el('input', { class: 'input', placeholder: 'Type a command and press Enter', spellcheck: 'false', 'aria-label': 'Terminal input' });
@@ -80,7 +113,7 @@ async function newTerminal({ cwd } = {}) {
   termView().querySelector('.term-host').append(view);
   terms.set(id, { out, input, view, shell, cwd });
   sel.append(el('option', { value: id }, `${id}: ${basename(shell)}`)); sel.value = id; switchTerm(id);
-  showPanel('terminal'); input.focus();
+  input.focus();
 }
 function switchTerm(id) { activeTerm = +id; for (const [k, t] of terms) t.view.style.display = k === activeTerm ? '' : 'none'; }
 
@@ -88,16 +121,21 @@ export function installPanel() {
   const bar = document.getElementById('panel-tabs'); bar.append(el('div', { class: 'spacer' }));
   results.el = el('div', { class: 'pview', role: 'tabpanel' }); addTab('results', 'Results', results.el);
   output.el = el('div', { class: 'pview', role: 'tabpanel' }); addTab('output', 'Output', output.el);
-  const tv = el('div', { class: 'pview flex', role: 'tabpanel' },
-    el('div', { class: 'ctoolbar' }, el('select', { class: 'input', id: 'term-select', onchange: (e) => switchTerm(e.target.value) }), el('button', { class: 'icon-btn', title: 'New Terminal', html: icon('plus', 'sm'), onclick: () => newTerminal() }), el('button', { class: 'icon-btn', title: 'Kill Terminal', html: icon('trash', 'sm'), onclick: () => activeTerm && invoke('term:kill', activeTerm) }), el('button', { class: 'icon-btn', title: 'Open in External Terminal', html: icon('external', 'sm'), onclick: () => invoke('term:external', state.folder) }), el('span', { class: 'muted small' }, 'Basic terminal (line mode) — full PTY is planned for the next release.')),
+  const tv = el('div', { class: 'pview flex', role: 'tabpanel', 'data-panel': 'terminal' },
+    el('div', { class: 'ctoolbar' }, el('select', { class: 'input', id: 'term-select', 'aria-label': 'Terminals', onchange: (e) => (pty ? pty.show(e.target.value) : switchTerm(e.target.value)) }), el('button', { class: 'icon-btn', title: 'New Terminal', html: icon('plus', 'sm'), onclick: () => newTerminal() }), el('button', { class: 'icon-btn term-shell-pick', hidden: true, title: 'New Terminal with Shell…', html: icon('down', 'sm'), onclick: () => registry.run('terminal.newWithShell') }), el('button', { class: 'icon-btn', title: 'Kill Terminal', html: icon('trash', 'sm'), onclick: killTerminal }), el('button', { class: 'icon-btn', title: 'Open in External Terminal', html: icon('external', 'sm'), onclick: () => invoke('term:external', state.folder) }), el('span', { class: 'muted small term-notice' })),
     el('div', { class: 'term-host', style: { flex: 1, position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column' } }));
-  addTab('terminal', 'Terminal', tv, () => { if (!terms.size) newTerminal(); else terms.get(activeTerm)?.input.focus(); });
+  addTab('terminal', 'Terminal', tv, ensureTerminal);
   bar.append(el('button', { class: 'icon-btn', title: 'Close Panel', html: icon('close', 'sm'), onclick: () => registry.run('view.togglePanel') }));
   on('term:data', ({ id, data }) => { const t = terms.get(id); if (!t) return; const at = t.out.scrollTop + t.out.clientHeight >= t.out.scrollHeight - 4; t.out.append(stripAnsi(data).replace(/\r(?!\n)/g, '').replace(/^\S*sh: (cannot set terminal process group.*|no job control in this shell)\r?\n/gm, '')); if (at) t.out.scrollTop = t.out.scrollHeight; });
   on('term:exit', ({ id, code }) => { const t = terms.get(id); if (t) { t.out.append(`\n[process exited with code ${code}]\n`); t.input.disabled = true; } });
   const R = (id, title, run) => registry.register(id, { title, run, category: 'Terminal' });
   R('terminal.new', 'New Terminal', (args) => newTerminal(args || {}));
-  R('terminal.toggle', 'Toggle Terminal', () => { if (!document.body.classList.contains('no-panel') && activeTab === 'terminal') document.body.classList.add('no-panel'); else showPanel('terminal'); });
+  R('terminal.newWithShell', 'New Terminal with Shell…', async () => { if ((await terminalMode()) === 'pty') { showPanel('terminal'); await pty.pickShell(); } else newTerminal(); });
+  R('terminal.kill', 'Kill Terminal', killTerminal);
+  R('terminal.toggle', 'Toggle Terminal', () => {
+    if (document.body.classList.contains('no-panel') || activeTab !== 'terminal') showPanel('terminal');
+    else if (terminalFocused()) { document.body.classList.add('no-panel'); wb.activeEditor()?.focus(); } else ensureTerminal();
+  });
   R('terminal.external', 'Open in External Terminal', () => invoke('term:external', state.folder || (wb.activeDoc()?.path ? wb.activeDoc().path.replace(/[\\/][^\\/]*$/, '') : undefined)));
   registry.register('view.results', { title: 'Show Results Panel', category: 'View', run: () => showPanel('results') });
   registry.register('view.output', { title: 'Show Output Panel', category: 'View', run: () => showPanel('output') });

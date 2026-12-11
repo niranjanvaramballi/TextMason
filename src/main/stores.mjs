@@ -23,13 +23,20 @@ export const DEFAULT_SETTINGS = {
   'files.largeFileThresholdMB': 32, 'files.heavyFeaturesOffMB': 10, 'files.autoSave': 'off', 'files.autoSaveDelay': 1000,
   'files.autoReloadClean': true, 'files.trimTrailingWhitespace': false, 'files.insertFinalNewline': false,
   'files.recentLimit': 20, 'files.exclude': ['.git', 'node_modules', '.svn', '.hg', '__pycache__', '.idea', '.vs'],
-  'search.useGitignore': true, 'search.maxResults': 20000, 'search.includeHidden': true, 'breadcrumbs.enabled': true,
+  'search.useGitignore': true, 'search.maxResults': 20000, 'search.includeHidden': true, 'breadcrumbs.enabled': true, 'spell.enabled': true,
   'files.documentClasses': [{ name: 'Makefile', patterns: ['Makefile', '*.mk'], insertSpaces: false, tabSize: 8 }, { name: 'Python', patterns: ['*.py', '*.pyw'], insertSpaces: true, tabSize: 4 }, { name: 'YAML', patterns: ['*.yml', '*.yaml'], insertSpaces: true, tabSize: 2 }, { name: 'Windows batch', patterns: ['*.bat', '*.cmd'], eol: 'CRLF' }],
   'diff.inline': false, 'diff.ignoreWhitespace': false, 'diff.ignoreCase': false, 'diff.ignoreBlank': false, 'diff.ignoreEol': true, 'diff.collapse': false, 'diff.context': 3, 'diff.view': 'editor', 'diff.granularity': 'word',
   'merge.autoMergeNonConflicting': true, 'merge.ignoreWhitespace': false,
+  'git.pullRebase': false, // ---- git: pull with --rebase instead of a merge
   'java.navigation.enabled': true, 'java.index.exclude': ['target', 'build', 'out', 'bin', '.gradle'],
   'terminal.shell.windows': 'cmd.exe', 'terminal.shell.osx': '', 'terminal.shell.linux': '',
+  // ---- terminal: integrated (node-pty) terminal; empty shell = auto-detect, empty cwd = workspace folder, fontSize 0 = editor size - 1
+  'terminal.shell': '', 'terminal.shellArgs': [], 'terminal.cwd': '', 'terminal.env': {}, 'terminal.fontSize': 0, 'terminal.scrollback': 5000,
   'tools.outputPattern': '', 'window.restoreSession': true, 'window.alwaysOnTop': false,
+  // ---- debug: adapter locations (empty = found on PATH; jsDebugPath = folder of the js-debug standalone DAP server)
+  'debug.pythonPath': '', 'debug.jsDebugPath': '', 'debug.nodePath': '', 'debug.dlvPath': '', 'debug.lldbDapPath': '', 'debug.gdbPath': '', 'debug.netcoredbgPath': '', 'debug.javaDebugPort': 0,
+  // ---- lsp: language servers (presets start when their command is on PATH; lsp.servers adds/overrides by id; log: error | info | messages | verbose)
+  'lsp.enabled': true, 'lsp.servers': {}, 'lsp.log': 'info',
 };
 
 const DEFAULTS = {
@@ -47,6 +54,8 @@ const DEFAULTS = {
     ] },
   ] },
   macros: { macros: [] },
+  spelling: { words: [] }, // ---- spell check: personal dictionary
+  debug: { breakpoints: {}, functionBreakpoints: [], exceptionFilters: null, watches: [], lastConfig: '' }, // ---- debug
   tools: { tools: DEFAULT_TOOLS },
   snippets: { snippets: [
     { language: 'java', prefix: 'psvm', body: 'public static void main(String[] args) {\n\t$0\n}', description: 'main method' },

@@ -39,9 +39,9 @@ export function installBookmarks() {
   R('bookmark.cutLines', 'Cut Bookmarked Lines', async () => { const c = cur(); if (!c) return; const l = bookmarkedLines(c.d); if (!l.length) return; await invoke('clipboard:write', linesText(c, l)); removeLines(c, l); setBookmarks(c.d, []); });
   R('bookmark.deleteLines', 'Delete Bookmarked Lines', () => { const c = cur(); if (!c) return; const l = bookmarkedLines(c.d); if (!l.length) return; removeLines(c, l); setBookmarks(c.d, []); toast(`Deleted ${l.length} line(s)`, 'ok', { timeout: 1500 }); });
   R('bookmark.deleteUnmarked', 'Delete Unmarked Lines', () => { const c = cur(); if (!c) return; const set = new Set(bookmarkedLines(c.d)); const un = []; for (let i = 1; i <= c.m.getLineCount(); i++) if (!set.has(i)) un.push(i); removeLines(c, un); });
-  // gutter click toggles bookmark
+  // Ctrl+click in the gutter toggles a bookmark (---- debug: a plain click toggles a breakpoint)
   emitter.on('group:created', (g) => g.editor.onMouseDown((e) => {
-    if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+    if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || !(e.event.ctrlKey || e.event.metaKey)) return;
     const d = wb.docs.get(g.active); if (!d?.model) return; const l = e.target.position.lineNumber; const s = new Set(bookmarkedLines(d)); s.has(l) ? s.delete(l) : s.add(l); setBookmarks(d, [...s]);
   }));
   emitter.on('doc:modelReplaced', (d) => collections.delete(d.id));

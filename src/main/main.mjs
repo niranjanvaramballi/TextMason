@@ -7,10 +7,23 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FileService, FileWatcher, norm } from './fileService.mjs';
 import { Stores, HotExit } from './stores.mjs';
 import { ToolService, TerminalService, openExternalTerminal } from './processes.mjs';
+import { PtyService } from './pty.mjs'; // ---- terminal
 import { buildMenu } from './menu.mjs';
 import { createGit } from './git.mjs';
+import { createAskpass } from './gitAskpass.mjs'; // ---- git
+import gitHelper from './askpass-helper.cjs'; // ---- git
 import { compareFolders, compareBinary } from './folderCompare.mjs';
+import { createSpellService } from './spell.mjs'; // ---- spell check
+import { createTrust, setTrust, getTrust, trustDialog, trustFileFor } from './trust.mjs'; // ---- workspace trust
 import { ENCODINGS } from '../core/encoding.mjs';
+import { installExtensions } from './extensions.mjs'; // ---- extensions
+import { registerDebug } from './debug.mjs'; // ---- debug
+import { LspManager, registerLspIpc } from './lsp.mjs'; // ---- lsp
+
+// ---- git: helper mode. Git starts this executable as its askpass program or rebase editor (gitAskpass.mjs):
+// answer the one request and exit before any other startup work (no window, lock, session or journal).
+const gitHelperRequest = gitHelper.helperRequest(process.argv, process.env);
+if (gitHelperRequest) { app.exit(await gitHelper.runGitHelper(gitHelperRequest, process.env, (s) => fs.writeSync(1, s))); await new Promise(() => {}); }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..', '..');
@@ -18,7 +31,7 @@ const ORIGIN = 'textmason://app';
 const isDev = !app.isPackaged;
 // @test-hooks:start
 // @prod-replacement: const TEST = { headless: false };
-const TEST = { headless: !!process.env.TEXTMASON_HEADLESS };
+const TEST = { headless: !!process.env.TEXTMASON_HEADLESS, trustAnswer: process.env.TEXTMASON_TRUST_ANSWER || null };
 if (process.env.TEXTMASON_USER_DATA) app.setPath('userData', process.env.TEXTMASON_USER_DATA);
 // @test-hooks:end
 
@@ -51,7 +64,9 @@ const previewRoots = new Map();
 
 const emit = (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); };
 const tools = new ToolService(emit);
-const git = createGit();
+// ---- git: trusted repositories (workspace trust) run with the user's config; credentials are asked through the UI
+const gitAskpass = createAskpass({ emit, launch: [process.execPath, ...(app.commandLine.hasSwitch('no-sandbox') ? ['--no-sandbox'] : []), ...(app.isPackaged ? [] : [APP_ROOT])] });
+const git = createGit({ trust: { isTrusted: (d) => getTrust().isTrusted(d), request: (d, why) => getTrust().request(d, why) }, askpass: gitAskpass, onProgress: (p) => emit('git:progress', p) });
 const terminals = new TerminalService(emit, settings);
 const watcher = new FileWatcher(async (p) => { const st = await files.stat(p); if (st.exists && files.isOwnWrite(p, { mtimeMs: st.mtime, size: st.size })) return; emit('fs:changed', { path: p, ...st }); });
 
@@ -76,6 +91,24 @@ function toIndexer(op, payload = {}, { stream = null, keep = false, resolveOn = 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.md': 'text/plain', '.txt': 'text/plain' };
 const CSP = "default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: textmason-preview:; connect-src 'self'; frame-src textmason-preview:; child-src textmason-preview:; base-uri 'self' textmason-preview:; form-action 'none'";
 const ROUTES = [['/vendor/monaco/', path.join(APP_ROOT, 'node_modules', 'monaco-editor', 'min')], ['/core/', path.join(APP_ROOT, 'src', 'core')], ['/', path.join(APP_ROOT, 'src', 'renderer')]];
+// ---- terminal: xterm.js assets, node-pty service (falls back to the Basic terminal when it cannot load) and its IPC
+ROUTES.unshift(['/vendor/xterm/', path.join(APP_ROOT, 'node_modules', '@xterm', 'xterm')], ['/vendor/xterm-fit/', path.join(APP_ROOT, 'node_modules', '@xterm', 'addon-fit')]);
+// @test-hooks:start
+// @prod-replacement: const ptys = new PtyService({ emit, getSettings: settings });
+const ptys = new PtyService({ emit, getSettings: settings, ...(process.env.TEXTMASON_NO_PTY ? { loader: () => { throw new Error('node-pty disabled by TEXTMASON_NO_PTY'); } } : {}) });
+// @test-hooks:end
+function registerPtyIpc() {
+  handle('pty:info', () => ptys.info());
+  handle('pty:create', (opts) => ptys.create(opts));
+  handle('pty:write', (id, data) => ptys.write(id, data));
+  handle('pty:resize', (id, cols, rows) => ptys.resize(id, cols, rows));
+  handle('pty:ack', (id, chars) => ptys.ack(id, chars));
+  handle('pty:cwd', (id) => ptys.cwd(id));
+  handle('pty:kill', (id) => ptys.kill(id));
+}
+// A crashed or reloaded workbench page leaves no owner for its shells: kill them (Basic ones too); the new page starts fresh.
+app.on('web-contents-created', (_e, wc) => ptys.watchOwner(wc, () => !wc.isDestroyed() && wc.getURL().startsWith(ORIGIN + '/'), () => terminals.dispose()));
+// ---- end terminal
 async function serveFrom(root, rel, extraHeaders = {}) {
   const full = path.normalize(path.join(root, rel));
   if (!full.startsWith(root)) return new Response('Forbidden', { status: 403 });
@@ -178,6 +211,13 @@ function handle(channel, fn) {
 const str = (v, name = 'argument') => { if (typeof v !== 'string' || !v) throw new Error(`${name} must be a non-empty string`); return v; };
 
 function registerIpc() {
+  // ---- workspace trust (shared by git, debugger, language servers); only main can grant it
+  setTrust(createTrust({ file: trustFileFor(userData), showDialog: TEST.trustAnswer ? async () => TEST.trustAnswer === 'trust' : trustDialog(dialog, () => mainWindow) }));
+  handle('trust:status', (dir) => getTrust().isTrusted(str(dir)));
+  handle('trust:request', (dir, reason) => getTrust().request(str(dir), String(reason ?? '')));
+  handle('trust:revoke', (dir) => getTrust().revoke(str(dir)));
+  // ---- extensions
+  installExtensions({ app, utilityProcess, clipboard, dialog, getWindow: () => mainWindow, trustAnswer: TEST.trustAnswer, handle, emit, userData, getSettings: settings, hostPath: path.join(APP_ROOT, 'src', 'main', 'extHost.mjs') });
   handle('app:info', () => ({ platform: process.platform, version: app.getVersion(), userData, versions: process.versions, argvFiles: argvFiles(process.argv), encodings: ENCODINGS, home: app.getPath('home'), dark: nativeTheme.shouldUseDarkColors }));
   handle('store:get', (name) => stores.get(str(name)));
   handle('store:set', (name, value) => { const v = stores.set(str(name), value); if (name === 'recent') refreshMenu(); return v; });
@@ -227,6 +267,11 @@ function registerIpc() {
 
   handle('fs:compareFolders', (a, b) => compareFolders(str(a), str(b)));
   handle('fs:compareBinary', (a, b) => compareBinary(str(a), str(b)));
+  // ---- spell check
+  const spell = createSpellService({ store: { get: () => stores.get('spelling'), set: (v) => stores.set('spelling', v) } });
+  handle('spell:check', (words) => spell.check(words));
+  handle('spell:suggest', (word) => spell.suggest(word));
+  handle('spell:add', (word) => spell.add(word));
   handle('git:root', (dir) => git.root(str(dir)));
   handle('git:status', (root) => git.status(str(root)));
   handle('git:show', (root, rev, file, stage) => git.show(str(root), rev, str(file), stage ?? null));
@@ -235,6 +280,11 @@ function registerIpc() {
   handle('git:diffNames', (root, a, b) => git.diffNames(str(root), String(a), String(b)));
   handle('git:stage', (root, list) => git.stage(str(root), Array.isArray(list) ? list.map(String) : []));
   handle('git:unstage', (root, list) => git.unstage(str(root), Array.isArray(list) ? list.map(String) : []));
+  // ---- git: named operations only (each validates its arguments); askpass answers are relayed, never stored
+  handle('git:op', (name, ...args) => git.op(str(name, 'operation'), ...args));
+  handle('git:cancel', (op) => git.cancel(op));
+  handle('git:askpassReply', (id, answer) => gitAskpass.reply(id, answer));
+  app.on('will-quit', () => gitAskpass.dispose());
   handle('tool:run', (spec) => tools.run(spec));
   handle('tool:kill', (id) => tools.kill(id));
   handle('tool:filter', (spec) => tools.filter(spec));
@@ -242,6 +292,10 @@ function registerIpc() {
   handle('term:write', (id, data) => terminals.write(id, String(data)));
   handle('term:kill', (id) => terminals.kill(id));
   handle('term:external', (dir) => openExternalTerminal(dir));
+  registerPtyIpc(); // ---- terminal
+  registerDebug({ handle, emit, getSettings: settings, onQuit: (fn) => app.on('will-quit', fn), // ---- debug: adapters and debuggees die with the app, or when the renderer crashes or reloads
+    onRendererReset: (fn) => app.on('web-contents-created', (_e, wc) => { const mine = () => wc === mainWindow?.webContents; wc.on('render-process-gone', () => mine() && fn()); wc.on('did-start-navigation', (d) => { if (mine() && d.isMainFrame && !d.isSameDocument) fn(); }); }) });
+  registerLspIpc(handle, lsp); // ---- lsp
 
   handle('shell:openExternal', (url) => { if (!/^(https?:|mailto:)/i.test(str(url))) throw new Error('blocked URL scheme'); return shell.openExternal(url); });
   handle('shell:showItem', (p) => { shell.showItemInFolder(str(p)); return true; });
@@ -273,9 +327,15 @@ app.on('open-file', (e, p) => { e.preventDefault(); if (mainWindow) emit('open-f
 app.whenReady().then(() => {
   // Deny all permission prompts (TA-11)
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setSpellCheckerEnabled(false); // ---- spell check: TextMason's own; Chromium's would download dictionaries from Google (NFR-009)
   registerProtocols(); registerIpc(); refreshMenu(); startIndexer(); createWindow();
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 app.on('web-contents-created', (_e, wc) => { wc.on('will-attach-webview', (ev) => ev.preventDefault()); });
-app.on('window-all-closed', () => { terminals.dispose(); watcher.dispose(); if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { terminals.dispose(); ptys.dispose(); /* ---- terminal */ watcher.dispose(); if (process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', () => { try { indexer?.kill(); } catch { /* ignore */ } });
+// ---- lsp: language servers get shutdown/exit (killed after a short grace period) before the app quits
+const lsp = new LspManager({ emit: (e) => emit('lsp:event', e), getSettings: settings });
+let lspDisposed = false;
+app.on('before-quit', (e) => { if (lspDisposed || !lsp.running()) return; e.preventDefault(); lspDisposed = true; lsp.dispose().finally(() => app.quit()); });
+app.on('will-quit', () => ptys.dispose()); // ---- terminal: Cmd+Q on macOS skips window-all-closed

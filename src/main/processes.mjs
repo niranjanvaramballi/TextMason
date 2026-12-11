@@ -5,13 +5,15 @@ import fs from 'node:fs';
 
 /** BUG-002: kill the whole process tree (shell + the program it started), not just the shell. */
 export function killTree(child) {
-  if (!child || child.exitCode !== null || child.killed && child.signalCode) return false;
+  if (!child || !child.pid) return false;
+  // ---- debug: on POSIX the group can outlive its leader (a debuggee whose launcher exited), so signal it anyway
+  if (process.platform === 'win32' && (child.exitCode !== null || child.killed && child.signalCode)) return false;
   try {
     if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => { try { child.kill(); } catch { /* gone */ } });
     else {
       process.kill(-child.pid, 'SIGTERM');
       // interactive shells ignore SIGTERM: escalate if the group is still alive
-      setTimeout(() => { try { if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }, 1500).unref();
+      setTimeout(() => { try { process.kill(-child.pid, 0); process.kill(-child.pid, 'SIGKILL'); } catch { /* group gone */ } }, 1500).unref();
     }
   } catch { try { child.kill(); } catch { /* already gone */ } }
   return true;
@@ -49,6 +51,7 @@ export class TerminalService {
   constructor(emit, getSettings) { this.emit = emit; this.getSettings = getSettings; this.terms = new Map(); this.seq = 0; }
   defaultShell() {
     const s = this.getSettings();
+    if (s['terminal.shell']) return s['terminal.shell'];
     if (process.platform === 'win32') return s['terminal.shell.windows'] || 'cmd.exe';
     if (process.platform === 'darwin') return s['terminal.shell.osx'] || process.env.SHELL || '/bin/zsh';
     return s['terminal.shell.linux'] || process.env.SHELL || '/bin/bash';

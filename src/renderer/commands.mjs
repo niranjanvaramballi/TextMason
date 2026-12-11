@@ -28,7 +28,7 @@ export const DEFAULT_KEYMAP = {
   'workbench.commandPalette': 'Ctrl+Shift+P', 'workbench.commandPalette#2': 'F1', 'workbench.quickOpen': 'Ctrl+P', 'workbench.switchDocument': 'Ctrl+Tab', 'workbench.switchDocumentBack': 'Ctrl+Shift+Tab',
   'workbench.nextTab': 'Ctrl+PageDown', 'workbench.prevTab': 'Ctrl+PageUp', 'workbench.openSettings': 'Ctrl+,', 'workbench.keybindings': 'Ctrl+K Ctrl+S',
   'view.toggleSidebar': 'Ctrl+B', 'view.togglePanel': 'Ctrl+J', 'terminal.toggle': 'Ctrl+`', 'view.split': 'Ctrl+\\', 'view.focusOther': 'Ctrl+K Ctrl+Right', 'view.clone': 'Ctrl+K V', 'view.syncScroll': 'Ctrl+K Y',
-  'view.explorer': 'Ctrl+Shift+E', 'view.outline': 'Ctrl+Shift+O', 'view.clips': 'Ctrl+K L', 'view.fullscreen': 'F11', 'view.wordWrap': 'Alt+Z',
+  'view.explorer': 'Ctrl+Shift+E', 'view.outline': 'Ctrl+Shift+O', 'view.clips': 'Ctrl+K L', 'view.wordWrap': 'Alt+Z',
   'view.zoomIn': 'Ctrl+=', 'view.zoomIn#2': 'Ctrl+Shift+=', 'view.zoomOut': 'Ctrl+-', 'view.zoomReset': 'Ctrl+0', 'view.hex': 'Ctrl+K H', 'view.preview': 'Ctrl+K P', 'view.stats': 'Ctrl+K I',
   'search.findInFiles': 'Ctrl+Shift+F', 'search.replaceInFiles': 'Ctrl+Shift+H', 'search.advanced': 'Ctrl+K F', 'nav.gotoLine': 'Ctrl+G', 'nav.gotoSymbol': 'Ctrl+K O', 'nav.back': 'Alt+Left', 'nav.forward': 'Alt+Right', 'nav.lastEdit': 'Ctrl+K Ctrl+Q',
   'edit.undo': 'Ctrl+Z', 'edit.redo': 'Ctrl+Y', 'edit.redo#2': 'Ctrl+Shift+Z', 'edit.duplicate': 'Ctrl+Shift+D', 'edit.pasteFromHistory': 'Ctrl+Shift+V', 'edit.toggleBlockSelect': 'Alt+Shift+B', 'edit.toggleOvertype': 'Insert',
@@ -48,6 +48,10 @@ export const DEFAULT_KEYMAP = {
   'actions.find': 'Ctrl+F', 'editor.action.startFindReplaceAction': 'Ctrl+H', 'editor.action.nextMatchFindAction': 'F3', 'editor.action.previousMatchFindAction': 'Shift+F3',
   'editor.fold': 'Ctrl+Shift+[', 'editor.unfold': 'Ctrl+Shift+]', 'editor.foldAll': 'Ctrl+K Ctrl+0', 'editor.unfoldAll': 'Ctrl+K Ctrl+J', 'editor.action.expandLineSelection': 'Ctrl+L',
   'edit.selectAll': 'Ctrl+A',
+  // ---- debug: F11 steps into while debugging and toggles full screen otherwise (debug.stepInto falls back)
+  'debug.continue': 'F5', 'debug.stop': 'Shift+F5', 'debug.restart': 'Ctrl+Shift+F5', 'debug.stepOver': 'F10', 'debug.stepInto': 'F11', 'debug.stepOut': 'Shift+F11', 'debug.toggleBreakpoint': 'F9',
+  // ---- lsp: F2 renames when a language server can, otherwise goes to the next bookmark (lsp.rename falls back)
+  'lsp.rename': 'F2', 'lsp.references': 'Shift+F12',
 };
 
 const MAC = window.textmason?.platform === 'darwin';
@@ -89,6 +93,7 @@ export const keybindings = {
   /** Returns command id if the event completes a binding, 'pending' for a chord prefix, or null. */
   resolve(e) {
     const k = normalizeEvent(e); if (!k) return null;
+    if (this.scope && !this.scope(e, this.pending ? null : this.map.get(k))) return null; // ---- terminal: a focused terminal keeps its keys
     const full = this.pending ? this.pending + ' ' + k : k;
     clearTimeout(this.pendingTimer);
     if (this.map.has(full)) { this.pending = null; return this.map.get(full); }
@@ -98,5 +103,7 @@ export const keybindings = {
     return null;
   },
   canon, onPending: null,
+  scope: null, // ---- terminal: (event, commandId) => false hands the key to the focused element instead
+
 };
 export const displayKey = (k) => (MAC ? k.replace(/Ctrl/g, '⌘').replace(/MacCtrl/g, '⌃').replace(/Alt/g, '⌥').replace(/Shift/g, '⇧') : k);

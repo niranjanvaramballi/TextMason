@@ -21,7 +21,7 @@ function app(name, env, out) {
   fs.rmSync(out, { force: true });
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'es-verify-'));
   const args = ['--no-sandbox', '.']; const cmd = needsXvfb ? 'xvfb-run' : electron;
-  const r = run(name, cmd, needsXvfb ? ['-a', '-s', '-screen 0 1400x900x24', electron, ...args] : args, { TEXTMASON_USER_DATA: userData, TEXTMASON_FIXTURE: fixture, TEXTMASON_SMOKE_OUT: out, TEXTMASON_SMOKE_DELAY: '2500', ...env });
+  const r = run(name, cmd, needsXvfb ? ['-a', '-s', '-screen 0 1400x900x24', electron, ...args] : args, { TEXTMASON_USER_DATA: userData, TEXTMASON_FIXTURE: fixture, TEXTMASON_SMOKE_OUT: out, TEXTMASON_SMOKE_DELAY: '2500', TEXTMASON_TRUST_ANSWER: 'trust', ...env });
   fs.rmSync(userData, { recursive: true, force: true });
   if (!fs.existsSync(out)) return { ...r, ok: false, detail: 'no result file' };
   const res = JSON.parse(fs.readFileSync(out, 'utf8'));

@@ -13,10 +13,11 @@ const repo = path.join(tmp, 'repo');
 const sh = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'pipe' }).toString();
 const w = (f, t) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); };
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+const trustAll = { isTrusted: async () => true, request: async () => true }; // staging runs repository filters, so it needs workspace trust
 
 test('FR-GIT-001..008 against a real repository with a merge conflict', async () => {
   fs.mkdirSync(repo); sh('init', '-q', '-b', 'main'); sh('config', 'user.email', 't@t'); sh('config', 'user.name', 'T');
-  const git = createGit();
+  const git = createGit({ trust: trustAll });
   assert.deepEqual(await git.log(repo), []); // no commits yet
   w('App.java', 'class App {\n  int a = 1;\n}\n'); w('dir/b.txt', 'b\n'); sh('add', '.'); sh('commit', '-qm', 'init');
   sh('checkout', '-qb', 'feature'); w('App.java', 'class App {\n  int a = 10;\n}\n'); w('dir/c.txt', 'c\n'); sh('add', '.'); sh('commit', '-qm', 'feature work');
@@ -73,7 +74,7 @@ test('FR-GIT-001..008 against a real repository with a merge conflict', async ()
 
 test('unstage falls back to rm --cached in a repository without commits', async () => {
   const r2 = path.join(tmp, 'fresh'); fs.mkdirSync(r2); execFileSync('git', ['init', '-q', '-b', 'fresh'], { cwd: r2 });
-  fs.writeFileSync(path.join(r2, 'x.txt'), 'x'); const git = createGit();
+  fs.writeFileSync(path.join(r2, 'x.txt'), 'x'); const git = createGit({ trust: trustAll });
   await git.stage(r2, ['x.txt']); assert.ok((await git.status(r2)).files[0].staged);
   await git.unstage(r2, ['x.txt']); assert.ok((await git.status(r2)).files[0].untracked);
   assert.equal((await git.status(r2)).branch, 'fresh');
@@ -84,7 +85,7 @@ test('a repository config cannot run programs (core.fsmonitor, hooks)', async ()
   const marker = path.join(tmp, 'PWNED');
   execFileSync('git', ['config', 'core.fsmonitor', `touch "${marker}"; true`], { cwd: evil });
   fs.writeFileSync(path.join(evil, 'f'), 'x');
-  await createGit().status(evil); await createGit().stage(evil, ['f']);
+  await createGit().status(evil); await assert.rejects(createGit().stage(evil, ['f']), /untrusted/);
   assert.equal(fs.existsSync(marker), false);
 });
 
@@ -101,7 +102,7 @@ test('git service error paths with an injected runner', async () => {
   assert.equal(typeof (await fake(() => Buffer.from('hi')).show('/r', 'HEAD', '/r/a')), 'string');
   await assert.rejects(fake((a) => (a.includes('-s') ? '999999999\n' : '')).show('/r', 'HEAD', '/r/a'), /too large/);
   assert.deepEqual(await fake(() => err('fatal: your current branch does not have any commits yet')).log('/r'), []);
-  await assert.rejects(fake(() => err('x')).unstage('/r', ['a']), /x/);
+  await assert.rejects(fake(() => err('x')).unstage('/r', ['a']), /untrusted/);
   assert.deepEqual(await fake(() => '').log('/r', null, 'abc'), []);
 });
 

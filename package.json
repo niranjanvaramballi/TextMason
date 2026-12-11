@@ -16,6 +16,8 @@
     "dist:mac": "node scripts/verify.mjs && node scripts/protect.mjs && electron-builder --mac --publish never",
     "dist:linux": "node scripts/verify.mjs && node scripts/protect.mjs && electron-builder --linux --publish never",
     "verify": "node scripts/verify.mjs",
+    "package": "node scripts/package.mjs",
+    "release": "node scripts/verify.mjs && node scripts/package.mjs",
     "smoke": "node scripts/make-fixtures.js /tmp/fx && electron . --no-sandbox",
     "test:unit": "node --test test/*.test.mjs",
     "test:integration": "node --test test/integration/*.test.mjs",
