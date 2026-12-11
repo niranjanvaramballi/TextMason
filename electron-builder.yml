@@ -29,8 +29,10 @@ files:
   # ---- terminal: xterm.js (served at /vendor/xterm*) and node-pty runtime files; prebuilds for the target platform/arch only
   - node_modules/@xterm/xterm/{package.json,LICENSE,lib/xterm.mjs,css/xterm.css}
   - node_modules/@xterm/addon-fit/{package.json,LICENSE,lib/addon-fit.mjs}
+  # electron-builder adds every dependency file; a top-level exclude can't be undone per platform, so binaries
+  # for other platforms are excluded in the win/mac/linux sections below
+  - "!node_modules/node-pty/{src,deps,scripts,typings,binding.gyp}/**"
   - node_modules/node-pty/{package.json,LICENSE,lib/**/*.js}
-  - node_modules/node-pty/prebuilds/${platform}-${arch}/**/*
   - "!node_modules/node-pty/lib/**/*.test.js"
   - "!node_modules/node-pty/**/*.pdb"
 asarUnpack:
@@ -58,6 +60,7 @@ win:
     - { target: msi, arch: [x64] }
     - { target: zip, arch: [x64] }
   artifactName: "TextMason-${version}-win-${arch}.${ext}"
+  files: ["!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/conpty/*/win10-arm64/**"]  # ---- terminal: Windows x64 binaries only
   # Authenticode signing: set CSC_LINK / CSC_KEY_PASSWORD (or Azure Trusted Signing) in CI.
 nsis:
   oneClick: false
@@ -84,6 +87,7 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   artifactName: "TextMason-${version}-mac-${arch}.${ext}"
+  files: ["!node_modules/node-pty/prebuilds/win32-*/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/**"]  # ---- terminal: macOS binaries only
   # Signing + notarization: set CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID in CI.
 dmg:
   title: "TextMason ${version}"
@@ -93,4 +97,6 @@ linux:
   target: [AppImage]
   artifactName: "TextMason-${version}-linux-${arch}.${ext}"
   files:                    # ---- terminal: node-pty has no Linux prebuilds; ship the binary built by npm install
-    - node_modules/node-pty/build/Release/pty.node
+    - "!node_modules/node-pty/prebuilds/**"
+    - "!node_modules/node-pty/third_party/**"
+    - "!node_modules/node-pty/build/{Makefile,binding.Makefile,config.gypi,pty.target.mk}"

@@ -95,7 +95,7 @@ function packageMac() {
     else { missing('macOS Developer ID'); run(rcodesign, ['sign', app]); } // ad-hoc: required to launch on Apple silicon
     if (env.TEXTMASON_MAC_P12 && env.TEXTMASON_NOTARY_KEY) run(rcodesign, ['notary-submit', '--api-key-path', env.TEXTMASON_NOTARY_KEY, '--staple', app]);
     else if (env.TEXTMASON_MAC_P12) missing('macOS notarization');
-    run(rcodesign, ['verify', path.join(app, 'Contents', 'MacOS', 'TextMason')]);
+    if (env.TEXTMASON_MAC_P12) run(rcodesign, ['verify', path.join(app, 'Contents', 'MacOS', 'TextMason')]); // rcodesign cannot verify ad-hoc signatures (no CMS)
     const zip = path.join(dist, `TextMason-${V}-mac-${arch}.zip`); fs.rmSync(zip, { force: true });
     run('zip', ['-qry9', '--symlinks', zip, 'TextMason.app'], { cwd: path.dirname(app) });
     out.push(zip);
