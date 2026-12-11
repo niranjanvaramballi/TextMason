@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1120" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5b5f6b"/></marker>
+    <marker id="ae" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c4581f"/></marker>
+    <style>
+      .t{font-weight:700;font-size:15px;fill:#1d2027}.st{font-size:11.5px;fill:#5b5f6b}.lbl{font-size:11px;fill:#3d414b}
+      .box{fill:#fff;stroke:#c9ccd3;stroke-width:1.2}.zone{stroke-width:1.6;rx:14}
+      .chip{fill:#f6f3ee;stroke:#d8d2c7}.chipT{font-size:12.5px;font-weight:600;fill:#1d2027}.chipS{font-size:11px;fill:#5b5f6b}
+      .ln{stroke:#5b5f6b;stroke-width:1.5;fill:none}.lnE{stroke:#c4581f;stroke-width:1.8;fill:none}.dash{stroke-dasharray:6 5}
+    </style>
+  </defs>
+  <rect width="1500" height="1120" fill="#fbfaf7"/>
+  <text x="40" y="44" font-size="24" font-weight="800" fill="#1d2027">TextMason — system architecture</text>
+  <text x="40" y="68" class="st">Electron desktop app · Monaco editor · 3 OS processes · one allow-listed bridge between the sandboxed UI and the operating system</text>
+
+  <!-- User / OS -->
+  <rect x="40" y="88" width="1420" height="54" rx="10" fill="#eef0f4" stroke="#c9ccd3"/>
+  <text x="58" y="120" class="t">User &amp; OS</text>
+  <text x="170" y="120" class="lbl">keyboard · mouse · drag &amp; drop · command line (file:line:col) · Explorer/Finder "Open with TextMason" · second-instance forwarding</text>
+
+  <!-- RENDERER -->
+  <rect x="40" y="160" width="610" height="610" class="zone" fill="#fff6ef" stroke="#e8a37a"/>
+  <text x="58" y="188" class="t">Renderer process — sandboxed, contextIsolation, strict CSP</text>
+  <text x="58" y="206" class="st">served from textmason://app (never file://) · no Node.js · src/renderer + src/core</text>
+
+  <rect x="58" y="220" width="574" height="86" rx="8" class="chip"/>
+  <text x="72" y="242" class="chipT">Workbench shell</text>
+  <text x="72" y="260" class="chipS">activity bar · side-bar views (Explorer, Search, Outline, Clips, Macros &amp; Tools)</text>
+  <text x="72" y="276" class="chipS">editor groups (split / clone view / sync scroll) · tabs · bottom panel (Results, Output, Terminal)</text>
+  <text x="72" y="292" class="chipS">status bar · quick pick / palette / dialogs · banners · themes</text>
+
+  <rect x="58" y="316" width="280" height="96" rx="8" class="chip"/>
+  <text x="72" y="338" class="chipT">CommandRegistry + keymap</text>
+  <text x="72" y="356" class="chipS">~190 commands; menus, keys (chords),</text>
+  <text x="72" y="371" class="chipS">palette and macros all dispatch here</text>
+  <text x="72" y="386" class="chipS">keyboard layer: macro recorder,</text>
+  <text x="72" y="401" class="chipS">overtype, block select</text>
+
+  <rect x="352" y="316" width="280" height="96" rx="8" class="chip"/>
+  <text x="366" y="338" class="chipT">Document manager</text>
+  <text x="366" y="356" class="chipS">Doc = Monaco model + encoding, EOL,</text>
+  <text x="366" y="371" class="chipS">read-only, bookmarks · safe-save flow</text>
+  <text x="366" y="386" class="chipS">hot-exit journal (1 s debounce)</text>
+  <text x="366" y="401" class="chipS">session snapshot / restore</text>
+
+  <rect x="58" y="422" width="574" height="118" rx="8" class="chip"/>
+  <text x="72" y="444" class="chipT">Feature modules (src/renderer/features)</text>
+  <text x="72" y="463" class="chipS">Search &amp; Replace (doc / open docs / folder) · Bookmarks · Text tools · Column editor · Sort</text>
+  <text x="72" y="479" class="chipS">Clip library · Clipboard history · Snippets · User-defined languages · .editorconfig</text>
+  <text x="72" y="495" class="chipS">User tools (output, new doc, text filter) · Basic terminal panel</text>
+  <text x="72" y="511" class="chipS">Custom editors: Hex view · Large File Viewer · Compare (diff) · Markdown/HTML preview</text>
+  <text x="72" y="530" font-size="12" font-weight="700" fill="#c4581f">Java Ctrl+Click: definition provider → indexer → shadow models → editor opener</text>
+
+  <rect x="58" y="550" width="280" height="92" rx="8" fill="#eef4fb" stroke="#b8cbe2"/>
+  <text x="72" y="572" class="chipT">Monaco Editor (MIT)</text>
+  <text x="72" y="590" class="chipS">AMD loader from /vendor/monaco</text>
+  <text x="72" y="606" class="chipS">91 languages · diff editor · minimap</text>
+  <text x="72" y="622" class="chipS">JS/TS/JSON/CSS/HTML workers</text>
+  <text x="72" y="636" class="chipS">(same-origin, lazy)</text>
+
+  <rect x="352" y="550" width="280" height="92" rx="8" fill="#f0f7ef" stroke="#bcd7b6"/>
+  <text x="366" y="572" class="chipT">src/core — pure logic</text>
+  <text x="366" y="590" class="chipS">textTools · encoding · javaSymbols · udl</text>
+  <text x="366" y="606" class="chipS">macro · outline · markdown · tooling</text>
+  <text x="366" y="622" class="chipS">editorconfig · md5 · jsonc</text>
+  <text x="366" y="636" class="chipS">shared by renderer, main and indexer</text>
+
+  <rect x="58" y="652" width="574" height="100" rx="8" fill="#fff" stroke="#e8a37a" stroke-dasharray="5 4"/>
+  <text x="72" y="674" class="chipT">Preview iframe — separate origin textmason-preview://&lt;token&gt;/</text>
+  <text x="72" y="692" class="chipS">serves only the previewed document's folder (read-only) · sandboxed iframe, no preload</text>
+  <text x="72" y="708" class="chipS">Markdown rendered in-house with all raw HTML escaped · HTML preview refreshes on save</text>
+  <text x="72" y="728" class="chipS">Mobile (P2): the same renderer inside a Capacitor shell, which implements the same</text>
+  <text x="72" y="744" class="chipS">window.textmason bridge with native plugins (MOB-01)</text>
+
+  <!-- PRELOAD -->
+  <rect x="676" y="300" width="148" height="300" rx="12" fill="#1d2027"/>
+  <text x="750" y="330" text-anchor="middle" fill="#fff" font-weight="700" font-size="14">Preload bridge</text>
+  <text x="750" y="350" text-anchor="middle" fill="#f5c06a" font-size="12">window.textmason</text>
+  <text x="750" y="382" text-anchor="middle" fill="#cfd2d8" font-size="11.5">invoke(channel, …)</text>
+  <text x="750" y="398" text-anchor="middle" fill="#cfd2d8" font-size="11.5">on(event, cb)</text>
+  <text x="750" y="430" text-anchor="middle" fill="#cfd2d8" font-size="11.5">~60 allow-listed</text>
+  <text x="750" y="446" text-anchor="middle" fill="#cfd2d8" font-size="11.5">channels, 12 events</text>
+  <text x="750" y="478" text-anchor="middle" fill="#cfd2d8" font-size="11.5">pathForFile()</text>
+  <text x="750" y="494" text-anchor="middle" fill="#cfd2d8" font-size="11.5">(drag &amp; drop)</text>
+  <text x="750" y="530" text-anchor="middle" fill="#cfd2d8" font-size="11.5">only platform API</text>
+  <text x="750" y="546" text-anchor="middle" fill="#cfd2d8" font-size="11.5">the UI may use</text>
+
+  <!-- MAIN -->
+  <rect x="850" y="160" width="610" height="470" class="zone" fill="#f2f5fb" stroke="#9fb4d6"/>
+  <text x="868" y="188" class="t">Main process — Node.js (src/main)</text>
+  <text x="868" y="206" class="st">owns the OS: windows, menus, files, processes, settings · single instance</text>
+
+  <rect x="868" y="220" width="574" height="66" rx="8" class="box"/>
+  <text x="882" y="242" class="chipT">IPC router &amp; security</text>
+  <text x="882" y="260" class="chipS">every handler checks the sender frame is textmason://app main frame · window.open and navigation denied</text>
+  <text x="882" y="276" class="chipS">permission requests denied · webviews blocked · protocol handlers refuse path traversal</text>
+
+  <rect x="868" y="296" width="280" height="122" rx="8" class="box"/>
+  <text x="882" y="318" class="chipT">FileService</text>
+  <text x="882" y="336" class="chipS">read: detect BOM / UTF-8 / UTF-16,</text>
+  <text x="882" y="351" class="chipS">28 encodings, binary, lossless check</text>
+  <text x="882" y="366" class="chipS">safe save: backup → in-place write</text>
+  <text x="882" y="381" class="chipS">→ fsync, retry on locked files</text>
+  <text x="882" y="396" class="chipS">≤ 4 MB IPC chunks · file watcher</text>
+  <text x="882" y="411" class="chipS">(debounced, ignores own saves)</text>
+
+  <rect x="1162" y="296" width="280" height="122" rx="8" class="box"/>
+  <text x="1176" y="318" class="chipT">Stores &amp; hot exit</text>
+  <text x="1176" y="336" class="chipS">settings · keybindings · session</text>
+  <text x="1176" y="351" class="chipS">recent · clips · macros · tools</text>
+  <text x="1176" y="366" class="chipS">snippets · languages · history</text>
+  <text x="1176" y="381" class="chipS">JSONC, versioned, atomic writes</text>
+  <text x="1176" y="396" class="chipS">backup / restore all</text>
+  <text x="1176" y="411" class="chipS">HotExit: one journal per dirty doc</text>
+
+  <rect x="868" y="428" width="280" height="96" rx="8" class="box"/>
+  <text x="882" y="450" class="chipT">ToolService &amp; TerminalService</text>
+  <text x="882" y="468" class="chipS">user tools: output / text filter</text>
+  <text x="882" y="483" class="chipS">Basic terminal (pipe shell)</text>
+  <text x="882" y="498" class="chipS">process-tree kill · external terminal</text>
+  <text x="882" y="513" class="chipS">with safe fallbacks</text>
+
+  <rect x="1162" y="428" width="280" height="96" rx="8" class="box"/>
+  <text x="1176" y="450" class="chipT">App lifecycle</text>
+  <text x="1176" y="468" class="chipS">protocols textmason:// + preview</text>
+  <text x="1176" y="483" class="chipS">menus (labels from keymap) · dialogs</text>
+  <text x="1176" y="498" class="chipS">window state · close → flush journals</text>
+  <text x="1176" y="513" class="chipS">local crash dumps · print</text>
+
+  <rect x="868" y="534" width="574" height="80" rx="8" fill="#fff" stroke="#c9ccd3" stroke-dasharray="5 4"/>
+  <text x="882" y="556" class="chipT">Test hooks (only when TEXTMASON_* test variables are set)</text>
+  <text x="882" y="574" class="chipS">smoke script runner · UAT driver (real keyboard/mouse via sendInputEvent) · V8 coverage capture</text>
+  <text x="882" y="592" class="chipS">used by test/e2e and test/uat · see review notes on shipping these</text>
+
+  <!-- INDEXER -->
+  <rect x="850" y="650" width="610" height="150" class="zone" fill="#f4f1fb" stroke="#b7a9db"/>
+  <text x="868" y="678" class="t">Indexer utility process (src/indexer)</text>
+  <text x="868" y="696" class="st">Electron utilityProcess · keeps heavy work off the UI and main event loop · streams results</text>
+  <rect x="868" y="708" width="182" height="80" rx="8" class="box"/>
+  <text x="880" y="730" class="chipT">Find in Files</text>
+  <text x="880" y="748" class="chipS">walk + .gitignore + globs</text>
+  <text x="880" y="763" class="chipS">binary skip · env vars</text>
+  <text x="880" y="778" class="chipS">batched, cancellable</text>
+  <rect x="1064" y="708" width="182" height="80" rx="8" class="box"/>
+  <text x="1076" y="730" class="chipT">Java symbol index</text>
+  <text x="1076" y="748" class="chipS">types, members, imports</text>
+  <text x="1076" y="763" class="chipS">resolver (import rules)</text>
+  <text x="1076" y="778" class="chipS">disk cache · live buffers</text>
+  <rect x="1260" y="708" width="182" height="80" rx="8" class="box"/>
+  <text x="1272" y="730" class="chipT">Large File Viewer</text>
+  <text x="1272" y="748" class="chipS">byte-range reads</text>
+  <text x="1272" y="763" class="chipS">sparse line checkpoints</text>
+  <text x="1272" y="778" class="chipS">background index · search</text>
+
+  <!-- STORAGE / EXTERNAL -->
+  <rect x="40" y="830" width="1420" height="110" rx="12" fill="#eef0f4" stroke="#c9ccd3"/>
+  <text x="58" y="858" class="t">Disk &amp; external programs</text>
+  <rect x="58" y="870" width="330" height="56" rx="8" class="box"/><text x="72" y="892" class="chipT">User files &amp; folders</text><text x="72" y="910" class="chipS">workspace, .editorconfig, .gitignore</text>
+  <rect x="402" y="870" width="500" height="56" rx="8" class="box"/><text x="416" y="892" class="chipT">userData folder</text><text x="416" y="910" class="chipS">User/*.json · HotExit/ · Backups/ (3 per file) · java-index-cache.json · crash dumps</text>
+  <rect x="916" y="870" width="526" height="56" rx="8" class="box"/><text x="930" y="892" class="chipT">External processes</text><text x="930" y="910" class="chipS">shell (cmd / PowerShell / sh) · compilers &amp; scripts (python, javac, node…) · external terminal</text>
+
+  <!-- PACKAGING -->
+  <rect x="40" y="960" width="1420" height="130" rx="12" fill="#fff" stroke="#c9ccd3"/>
+  <text x="58" y="988" class="t">Build, packaging &amp; quality gates</text>
+  <text x="58" y="1012" class="lbl">electron-builder (asar + Electron Fuses: RunAsNode off, NODE_OPTIONS off, asar integrity, load-from-asar-only)</text>
+  <text x="58" y="1032" class="lbl">Windows: NSIS .exe (per-user, Explorer "Open with"), MSI (per-machine), portable zip · macOS: .dmg / .zip x64 + arm64 (signed + notarized in CI) · Linux: AppImage</text>
+  <text x="58" y="1052" class="lbl">Gates: license allow-list check · 72 unit + integration tests (JUnit XML, coverage ≥ 95 % lines/branches/functions) · 32 smoke · restart test · 73 UAT incl. command sweep</text>
+  <text x="58" y="1072" class="lbl">CI: GitHub Actions runs the tests, then builds each OS on its native runner</text>
+
+  <!-- ARROWS -->
+  <path d="M1460 520 H1478 V885 H1462" class="ln" marker-end="url(#a)"/>
+  <text x="1474" y="700" class="lbl" transform="rotate(90 1474 700)">fs · spawn (FileService, Stores, Tools)</text>
+  <path d="M345 142 V160" class="ln" marker-end="url(#a)"/>
+  <path d="M1150 142 V160" class="ln" marker-end="url(#a)"/>
+  <path d="M650 450 H676" class="lnE" marker-end="url(#ae)" marker-start="url(#ae)"/>
+  <text x="654" y="472" class="lbl" fill="#c4581f">IPC</text>
+  <path d="M824 450 H850" class="lnE" marker-end="url(#ae)" marker-start="url(#ae)"/>
+  <text x="826" y="472" class="lbl" fill="#c4581f">invoke</text><text x="826" y="486" class="lbl" fill="#c4581f">events</text>
+  <path d="M1150 630 V650" class="ln" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="1160" y="644" class="lbl">parentPort messages (search hits, Java results, lines)</text>
+  <path d="M220 770 V830" class="ln" marker-end="url(#a)"/>
+  <text x="228" y="806" class="lbl">preview reads (token folder only)</text>
+  <path d="M960 800 V830" class="ln" marker-end="url(#a)"/>
+  <path d="M1000 418 V428" class="ln" />
+  <path d="M1008 524 V534" class="ln dash"/>
+  <path d="M1300 418 V428" class="ln"/>
+  <path d="M1350 800 V830" class="ln" marker-end="url(#a)"/>
+  <text x="1356" y="818" class="lbl">fs</text>
+  <text x="968" y="818" class="lbl">fs</text>
+</svg>

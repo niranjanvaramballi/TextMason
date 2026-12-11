@@ -1,0 +1,54 @@
+# Builds installers on native runners (NFR-06): Windows .exe (NSIS) + .msi + .zip, macOS .dmg + .zip, Linux AppImage.
+name: build
+on:
+  push: { tags: ['v*'] }
+  workflow_dispatch: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+      - run: npm run license-check
+      - name: Smoke test (headless Electron)
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          node scripts/make-fixtures.js /tmp/fx
+          TEXTMASON_USER_DATA=/tmp/kud TEXTMASON_HEADLESS=1 TEXTMASON_SMOKE=test/e2e/smoke.js TEXTMASON_SMOKE_OUT=smoke.json xvfb-run -a npx electron --no-sandbox .
+          node -e "const r=require('./smoke.json');const bad=Object.entries(r).filter(([k,v])=>k!=='consoleErrors'&&v!=='PASS');if(bad.length||r.consoleErrors.length){console.error(bad,r.consoleErrors);process.exit(1)}"
+  package:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, script: dist:win }
+          - { os: macos-latest, script: dist:mac }
+          - { os: ubuntu-latest, script: dist:linux }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run notices
+      - run: npm run ${{ matrix.script }}
+        env:
+          # Leave unset for unsigned internal builds. Set as repository secrets to sign.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: textmason-${{ matrix.os }}
+          path: |
+            dist/*.exe
+            dist/*.msi
+            dist/*.zip
+            dist/*.dmg
+            dist/*.AppImage

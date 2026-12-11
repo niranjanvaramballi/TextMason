@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TextMason per-machine MSI for enterprise deployment (NFR-06). Built with wixl (msitools) or WiX. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="TextMason" Language="1033" Version="$(var.Version)" Manufacturer="TextMason contributors" UpgradeCode="6C1F2A0E-5B7D-4E36-9A61-2B8D4C0F7E11">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Description="TextMason $(var.Version)" Comments="Code and text editor" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TextMason is already installed." />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+    <Icon Id="TextMasonIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="TextMasonIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://example.invalid/textmason" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="TextMason" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="TextMasonMenu" Name="TextMason" />
+      </Directory>
+    </Directory>
+    <DirectoryRef Id="TextMasonMenu">
+      <Component Id="StartMenuShortcut" Guid="3F0B9E61-7C2A-4D1B-8E55-91A7C3D2B004" Win64="yes">
+        <Shortcut Id="TextMasonShortcut" Name="TextMason" Target="[INSTALLDIR]TextMason.exe" WorkingDirectory="INSTALLDIR" />
+        <RemoveFolder Id="RemoveTextMasonMenu" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\TextMason" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="ShellIntegration" Guid="8A4C1D27-0E3F-4B6A-9C58-D2E7F1A0B315" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\TextMason" Value="Open with TextMason" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\*\shell\TextMason\command" Value="&quot;[INSTALLDIR]TextMason.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\TextMason" Value="Open Folder in TextMason" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\TextMason\command" Value="&quot;[INSTALLDIR]TextMason.exe&quot; &quot;%V&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\textmason.exe" Value="[INSTALLDIR]TextMason.exe" Type="string" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Main" Title="TextMason" Level="1">
+      <ComponentGroupRef Id="CG_App" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="ShellIntegration" />
+    </Feature>
+  </Product>
+</Wix>

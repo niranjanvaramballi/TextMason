@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3f4b"/><stop offset="1" stop-color="#1b1e25"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c313c"/><stop offset="1" stop-color="#20242c"/></linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <rect x="210" y="230" width="604" height="564" rx="44" fill="#b98a5a"/>
+  <rect x="250" y="270" width="524" height="484" rx="20" fill="url(#slate)"/>
+  <path d="M310 380 h170 M310 450 h260 M310 520 h120 M460 520 h90 M310 590 h200" stroke="#d9d6cf" stroke-width="26" stroke-linecap="round" opacity=".85"/>
+  <path d="M310 380 l-0 0" stroke="#e8743b" stroke-width="26" stroke-linecap="round"/>
+  <g transform="rotate(40 690 560)">
+    <rect x="660" y="330" width="60" height="330" rx="10" fill="#e8743b"/>
+    <path d="M660 660 l30 70 l30 -70 z" fill="#f2d3b3"/>
+    <path d="M680 712 l10 22 l10 -22 z" fill="#1b1e25"/>
+    <rect x="660" y="330" width="60" height="40" rx="10" fill="#f5c06a"/>
+  </g>
+</svg>

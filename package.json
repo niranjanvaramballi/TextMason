@@ -1,0 +1,41 @@
+{
+  "name": "textmason",
+  "productName": "TextMason",
+  "version": "0.1.0",
+  "description": "TextMason — Shape Your Text. Your Way.",
+  "main": "src/main/main.mjs",
+  "author": "TextMason contributors",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs test/integration/*.test.mjs",
+    "license-check": "node scripts/license-check.js",
+    "notices": "node scripts/gen-notices.js",
+    "dist:win": "node scripts/verify.mjs && node scripts/protect.mjs && electron-builder --win --publish never",
+    "dist:mac": "node scripts/verify.mjs && node scripts/protect.mjs && electron-builder --mac --publish never",
+    "dist:linux": "node scripts/verify.mjs && node scripts/protect.mjs && electron-builder --linux --publish never",
+    "verify": "node scripts/verify.mjs",
+    "smoke": "node scripts/make-fixtures.js /tmp/fx && electron . --no-sandbox",
+    "test:unit": "node --test test/*.test.mjs",
+    "test:integration": "node --test test/integration/*.test.mjs",
+    "test:junit": "node --test --test-reporter=junit --test-reporter-destination=reports/junit.xml --test-reporter=spec --test-reporter-destination=stdout test/*.test.mjs test/integration/*.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=95 --test-coverage-branches=95 --test-coverage-functions=95 --test-reporter=lcov --test-reporter-destination=reports/lcov.info --test-reporter=spec --test-reporter-destination=stdout test/*.test.mjs test/integration/*.test.mjs",
+    "coverage:ui": "node scripts/renderer-coverage.mjs reports/renderer-coverage.json",
+    "protect": "node scripts/protect.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dictionary-en": "^4.0.0",
+    "iconv-lite": "^0.7.0",
+    "monaco-editor": "0.58.0",
+    "node-pty": "^1.1.0",
+    "nspell": "^2.1.5"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.0.0",
+    "javascript-obfuscator": "^4.2.2"
+  }
+}

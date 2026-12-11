@@ -1,0 +1,77 @@
+appId: com.textmason.app
+beforePack: build/require-verified.cjs
+publish: []
+productName: TextMason
+copyright: Copyright © 2026 TextMason contributors
+directories:
+  output: dist
+  buildResources: build
+files:
+  - package.json
+  - from: build/protected/src   # obfuscated, test hooks stripped (scripts/protect.mjs)
+    to: src
+    filter: ['**/*']
+  - build/icon.png
+  - THIRD_PARTY_NOTICES.md
+  - LICENSE
+  - node_modules/iconv-lite/**/*
+  - node_modules/safer-buffer/**/*
+  - node_modules/monaco-editor/min/**/*
+  - node_modules/monaco-editor/LICENSE
+  - node_modules/monaco-editor/ThirdPartyNotices.txt
+  - node_modules/monaco-editor/package.json
+  - "!**/*.map"
+asar: true
+electronFuses:              # TA-11 hardening
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+fileAssociations:           # FR-K10 "Open with TextMason"
+  - { ext: [txt, log, md, markdown, ini, cfg, conf, csv, tsv], name: Text Document, role: Editor }
+  - { ext: [java, kt, kts, swift, dart, m, mm, gradle], name: Source File, role: Editor }
+  - { ext: [js, mjs, cjs, ts, tsx, jsx, json, jsonc, css, scss, less, html, htm, xml, yaml, yml, toml], name: Web/Data File, role: Editor }
+  - { ext: [c, h, cpp, hpp, cs, go, rs, py, rb, php, pl, sh, bat, cmd, ps1, sql, lua, r], name: Source File, role: Editor }
+win:
+  icon: build/icon.ico
+  target:
+    - { target: nsis, arch: [x64, arm64] }
+    - { target: msi, arch: [x64] }
+    - { target: zip, arch: [x64] }
+  artifactName: "TextMason-${version}-win-${arch}.${ext}"
+  # Authenticode signing: set CSC_LINK / CSC_KEY_PASSWORD (or Azure Trusted Signing) in CI.
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TextMason
+  artifactName: "TextMason-Setup-${version}-${arch}.${ext}"
+msi:
+  oneClick: false
+  perMachine: true
+  createDesktopShortcut: true
+  artifactName: "TextMason-${version}-${arch}.${ext}"
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  target:
+    - { target: dmg, arch: [x64, arm64] }
+    - { target: zip, arch: [x64, arm64] }
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  artifactName: "TextMason-${version}-mac-${arch}.${ext}"
+  # Signing + notarization: set CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID in CI.
+dmg:
+  title: "TextMason ${version}"
+linux:
+  icon: build/icon.png
+  category: Development
+  target: [AppImage]
+  artifactName: "TextMason-${version}-linux-${arch}.${ext}"
