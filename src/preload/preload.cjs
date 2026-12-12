@@ -25,7 +25,7 @@ const EVENTS = new Set(['command', 'open-files', 'app:beforeClose', 'app:focus',
 for (const c of ['pty:info', 'pty:create', 'pty:write', 'pty:resize', 'pty:ack', 'pty:cwd', 'pty:kill']) INVOKE.add(c);
 for (const e of ['pty:data', 'pty:exit']) EVENTS.add(e);
 // ---- git
-for (const c of ['git:op', 'git:cancel', 'git:askpassReply']) INVOKE.add(c);
+for (const c of ['git:op', 'git:cancel', 'git:askpassReply', 'git:info', 'git:locate']) INVOKE.add(c);
 for (const e of ['git:progress', 'git:askpass']) EVENTS.add(e);
 // ---- extensions
 for (const c of ['ext:list', 'ext:inspect', 'ext:install', 'ext:discard', 'ext:uninstall', 'ext:setEnabled', 'ext:reload', 'ext:contributions', 'ext:activate', 'ext:setWorkspace', 'ext:executeCommand', 'ext:provide', 'ext:docEvent', 'ext:respond', 'ext:configChanged']) INVOKE.add(c);

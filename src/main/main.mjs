@@ -11,6 +11,7 @@ import { PtyService } from './pty.mjs'; // ---- terminal
 import { buildMenu } from './menu.mjs';
 import { createGit } from './git.mjs';
 import { createAskpass } from './gitAskpass.mjs'; // ---- git
+import { createGitLocator, gitInstallHint, gitVersion } from './gitLocate.mjs'; // ---- git
 import gitHelper from './askpass-helper.cjs'; // ---- git
 import { compareFolders, compareBinary } from './folderCompare.mjs';
 import { createSpellService } from './spell.mjs'; // ---- spell check
@@ -66,7 +67,8 @@ const emit = (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()
 const tools = new ToolService(emit);
 // ---- git: trusted repositories (workspace trust) run with the user's config; credentials are asked through the UI
 const gitAskpass = createAskpass({ emit, launch: [process.execPath, ...(app.commandLine.hasSwitch('no-sandbox') ? ['--no-sandbox'] : []), ...(app.isPackaged ? [] : [APP_ROOT])] });
-const git = createGit({ trust: { isTrusted: (d) => getTrust().isTrusted(d), request: (d, why) => getTrust().request(d, why) }, askpass: gitAskpass, onProgress: (p) => emit('git:progress', p) });
+const gitLocator = createGitLocator({ getSetting: () => settings()['git.path'] });
+const git = createGit({ bin: () => gitLocator.resolve(), onMissing: () => gitLocator.invalidate(), missingHint: gitInstallHint(), trust: { isTrusted: (d) => getTrust().isTrusted(d), request: (d, why) => getTrust().request(d, why) }, askpass: gitAskpass, onProgress: (p) => emit('git:progress', p) });
 const terminals = new TerminalService(emit, settings);
 const watcher = new FileWatcher(async (p) => { const st = await files.stat(p); if (st.exists && files.isOwnWrite(p, { mtimeMs: st.mtime, size: st.size })) return; emit('fs:changed', { path: p, ...st }); });
 
@@ -220,7 +222,7 @@ function registerIpc() {
   installExtensions({ app, utilityProcess, clipboard, dialog, getWindow: () => mainWindow, trustAnswer: TEST.trustAnswer, handle, emit, userData, getSettings: settings, hostPath: path.join(APP_ROOT, 'src', 'main', 'extHost.mjs') });
   handle('app:info', () => ({ platform: process.platform, version: app.getVersion(), userData, versions: process.versions, argvFiles: argvFiles(process.argv), encodings: ENCODINGS, home: app.getPath('home'), dark: nativeTheme.shouldUseDarkColors }));
   handle('store:get', (name) => stores.get(str(name)));
-  handle('store:set', (name, value) => { const v = stores.set(str(name), value); if (name === 'recent') refreshMenu(); return v; });
+  handle('store:set', (name, value) => { const v = stores.set(str(name), value); if (name === 'recent') refreshMenu(); if (name === 'settings') gitLocator.invalidate(); return v; });
   handle('store:defaults', (name) => stores.defaults(str(name)));
   handle('store:export', async () => { const r = await dialog.showSaveDialog(mainWindow, { defaultPath: 'textmason-settings-backup.json' }); if (r.canceled) return false; await fsp.writeFile(r.filePath, JSON.stringify(stores.exportAll(), null, 2)); return r.filePath; });
   handle('store:import', async () => { const r = await dialog.showOpenDialog(mainWindow, { filters: [{ name: 'TextMason backup', extensions: ['json'] }] }); if (r.canceled) return false; stores.importAll(JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8'))); return true; });
@@ -284,6 +286,18 @@ function registerIpc() {
   handle('git:op', (name, ...args) => git.op(str(name, 'operation'), ...args));
   handle('git:cancel', (op) => git.cancel(op));
   handle('git:askpassReply', (id, answer) => gitAskpass.reply(id, answer));
+  // Which Git TextMason uses: {path, source, version} or {error, hint}. Looks again each time it is asked.
+  handle('git:info', async () => {
+    gitLocator.invalidate(); const hit = gitLocator.info();
+    if (!hit) return { error: 'Git was not found.', hint: gitInstallHint() };
+    try { return { ...hit, version: await gitVersion(hit.path) }; } catch (e) { return { ...hit, error: e.message, hint: gitInstallHint() }; }
+  });
+  // The user picks the Git executable; the renderer keeps it in the git.path setting once it has run.
+  handle('git:locate', async () => {
+    const r = await dialog.showOpenDialog(mainWindow, { title: 'Locate Git Executable', properties: ['openFile', 'dontAddToRecent'], filters: process.platform === 'win32' ? [{ name: 'git.exe', extensions: ['exe'] }] : [] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const file = r.filePaths[0]; return { path: file, source: 'setting', version: await gitVersion(file) }; // the renderer saves git.path
+  });
   app.on('will-quit', () => gitAskpass.dispose());
   handle('tool:run', (spec) => tools.run(spec));
   handle('tool:kill', (id) => tools.kill(id));

@@ -6,6 +6,9 @@ import { invoke, basename, relPath, el } from '../util.mjs';
 import { outline } from '/core/outline.mjs';
 import * as wb from '../workbench.mjs';
 
+/** "Category: Title", without doubling a category the title already starts with ("Git: Pull"). */
+export const commandLabel = (c) => (!c.category || c.title.startsWith(c.category + ': ') ? c.title : `${c.category}: ${c.title}`);
+
 let fileCache = { folder: null, files: [], time: 0 };
 async function listWorkspaceFiles() {
   if (!state.folder) return [];
@@ -23,7 +26,7 @@ export function installPalette() {
   const R = (id, title, run, category = 'View') => registry.register(id, { title, run, category });
   R('workbench.commandPalette', 'Show All Commands', async () => {
     const ed = wb.activeEditor();
-    const own = registry.list().filter((c) => c.title).map((c) => ({ label: (c.category ? c.category + ': ' : '') + c.title, keys: keybindings.keyFor(c.id) ? displayKey(keybindings.keyFor(c.id)) : '', id: c.id }));
+    const own = registry.list().filter((c) => c.title).map((c) => ({ label: commandLabel(c), keys: keybindings.keyFor(c.id) ? displayKey(keybindings.keyFor(c.id)) : '', id: c.id }));
     const ownIds = new Set(own.map((c) => c.id));
     const monacoActions = ed?.getModel() ? ed.getSupportedActions().filter((a) => !ownIds.has(a.id) && a.label).map((a) => ({ label: 'Editor: ' + a.label, keys: keybindings.keyFor(a.id) ? displayKey(keybindings.keyFor(a.id)) : '', id: a.id, monaco: a })) : [];
     const p = await quickPick([...own, ...monacoActions].sort((a, b) => a.label.localeCompare(b.label)), { placeholder: 'Type a command name' });
@@ -50,12 +53,16 @@ export function installPalette() {
   R('nav.gotoSymbol', 'Go to Symbol in File…', async () => {
     const ed = wb.activeEditor(); const m = ed?.getModel(); if (!m) return;
     const syms = outline(m.getValue(), m.getLanguageId());
-    if (!syms.length) { ed.focus(); return ed.trigger('textmason', 'editor.action.quickOutline'); }
+    if (!syms.length) {
+      // Monaco's own outline needs the editor focused; a hidden editor (hex view) or an unfocused window cannot take focus
+      ed.focus(); if (!ed.hasTextFocus()) return toast('No symbols found in this file.', 'info');
+      try { return await ed.getAction('editor.action.quickOutline')?.run(); } catch { return toast('No symbols found in this file.', 'info'); }
+    }
     const p = await quickPick(syms.map((s) => ({ label: s.name, description: `${s.kind} · line ${s.line}`, s })), { placeholder: 'Go to symbol' });
     if (p) { ed.setPosition({ lineNumber: p.s.line, column: 1 }); ed.revealLineInCenter(p.s.line); ed.focus(); }
   }, 'Go');
   R('workbench.keybindings', 'Keyboard Shortcuts', async () => {
-    const items = registry.list().filter((c) => c.title).map((c) => ({ label: (c.category ? c.category + ': ' : '') + c.title, description: c.id, keys: (keybindings.byCommand.get(c.id) || []).map(displayKey).join('  ') || '', id: c.id }));
+    const items = registry.list().filter((c) => c.title).map((c) => ({ label: commandLabel(c), description: c.id, keys: (keybindings.byCommand.get(c.id) || []).map(displayKey).join('  ') || '', id: c.id }));
     const conflicts = keybindings.conflicts();
     const p = await quickPick([{ label: '⟶ Open keybindings.json', json: true }, { label: '⟶ Show conflicts' + (conflicts.length ? ` (${conflicts.length})` : ' (none)'), conf: true }, ...items.sort((a, b) => a.label.localeCompare(b.label))], { placeholder: 'Pick a command to change its shortcut', matchOnDescription: true });
     if (!p) return;

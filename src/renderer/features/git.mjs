@@ -13,7 +13,7 @@ import { splitArgs, ttyOnlyReason, REBASE_ACTIONS } from '/core/gitParse.mjs';
 import * as wb from '../workbench.mjs';
 /* global monaco */
 
-const G = { root: null, branch: '', files: [], error: null, checkedFor: undefined, upstream: null, ahead: 0, behind: 0, detached: false, state: null, stashes: [], message: '', amend: false, signoff: false };
+const G = { missing: null, root: null, branch: '', files: [], error: null, checkedFor: undefined, upstream: null, ahead: 0, behind: 0, detached: false, state: null, stashes: [], message: '', amend: false, signoff: false };
 const sep = () => (window.textmason.platform === 'win32' ? '\\' : '/');
 const abs = (rel) => G.root + sep() + rel.split('/').join(sep());
 const relOf = (p) => { const r = p.slice(G.root.length).replace(/^[\\/]+/, ''); return r.split(/[\\/]/).join('/'); };
@@ -31,7 +31,8 @@ async function loadGit() {
   const dir = state.folder || (wb.activeDoc()?.path ? wb.activeDoc().path.replace(/[\\/][^\\/]*$/, '') : null);
   let root = null; let st = null; let error = null; let stashes = [];
   if (dir) {
-    root = G.checkedFor === dir ? G.root : await invoke('git:root', dir).catch(() => undefined);
+    G.missing = null;
+    root = G.checkedFor === dir ? G.root : await invoke('git:root', dir).catch((e) => { if (/Git was not found/.test(e.message)) G.missing = cleanError(e.message); return undefined; });
     if (root && my === seq) [st, stashes] = await Promise.all([invoke('git:status', root).catch((e) => { error = cleanError(e.message); return null; }), invoke('git:op', 'stashList', root).catch(() => [])]);
   }
   if (my !== seq) return latest; // a newer refresh started meanwhile: answer with its result
@@ -46,7 +47,7 @@ async function loadGit() {
   return G;
 }
 const refreshSoon = debounce(() => { if (G.root) refreshGit(); }, 400);
-const needRepo = async () => { if (!G.root) await refreshGit(); if (!G.root) { toast('This folder is not inside a Git repository (or Git is not installed).', 'err'); return false; } return true; };
+const needRepo = async () => { if (!G.root) await refreshGit(); if (!G.root) { toast(G.missing || 'This folder is not inside a Git repository.', 'err'); return false; } return true; };
 const confirm = async (message, button, detail) => (await ask(message, [button, 'Cancel'], { type: 'warning', detail })) === 0;
 
 // ---- running operations
@@ -92,8 +93,16 @@ function updateSyncItem() {
 
 // ---- view
 function renderView(body) {
+  if (!G.root && G.missing) {
+    body.append(el('div', { class: 'pad err small git-missing' }, G.missing),
+      el('div', { class: 'pad', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+        el('button', { class: 'btn small', onclick: () => invoke('shell:openExternal', 'https://git-scm.com/downloads') }, 'Download Git'),
+        el('button', { class: 'btn small', onclick: () => runCmd('git.locate') }, 'Locate Git…'),
+        el('button', { class: 'btn small', onclick: () => { G.checkedFor = undefined; refreshGit(); } }, 'Check again')));
+    return;
+  }
   if (!G.root) {
-    body.append(el('div', { class: 'pad muted' }, state.folder ? 'The open folder is not a Git repository, or Git is not installed.' : 'Open a folder that is a Git repository.'),
+    body.append(el('div', { class: 'pad muted' }, state.folder ? 'The open folder is not a Git repository.' : 'Open a folder that is a Git repository.'),
       el('div', { class: 'pad', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, el('button', { class: 'btn small', onclick: () => { G.checkedFor = undefined; refreshGit(); } }, 'Check again'),
         state.folder ? el('button', { class: 'btn small', onclick: () => runCmd('git.init', { dir: state.folder }) }, 'Initialize repository') : null, el('button', { class: 'btn small', onclick: () => runCmd('git.clone') }, 'Clone…')));
     return;
@@ -535,6 +544,10 @@ export function installGit() {
   R('git.clean', 'Git: Delete Untracked Files…', (a) => clean(a || {}));
   R('git.discardFile', 'Git: Discard Changes in Current File…', (a) => { const p = a?.file || wb.activeDoc()?.path; return p ? needRepo().then((ok) => ok && discard([relOf(p)], a || {})) : toast('Open a file from the repository first.', 'err'); });
   R('git.clone', 'Git: Clone…', (a) => clone(a || {}));
+  R('git.locate', 'Git: Locate Git Executable…', () => locateGit());
+  let gitPath = state.settings?.['git.path'];
+  emitter.on('settings', (st) => { if (st?.['git.path'] !== gitPath) { gitPath = st?.['git.path']; G.checkedFor = undefined; refreshGit(); } });
+  R('git.info', 'Git: Show Git Version', () => showGitInfo());
   R('git.init', 'Git: Initialize Repository…', (a) => init(a || {}));
   R('git.toggleBlame', 'Git: Toggle Blame Annotations', (a) => toggleBlame(undefined, a || {}));
   R('git.showGraph', 'Git: Show History (Graph)', () => showGraph());
@@ -562,3 +575,21 @@ export function installGit() {
   setTimeout(() => refreshGit(), 1500);
 }
 export { G as gitState };
+
+// ---- which Git is used
+const SOURCE = { setting: 'from the git.path setting', path: 'found on PATH', install: 'found in its install folder' };
+async function showGitInfo() {
+  const i = await invoke('git:info').catch((e) => ({ error: cleanError(e.message) }));
+  if (i.error) { toast([i.error, i.hint].filter(Boolean).join(' '), 'err'); return i; }
+  toast(`${i.version} — ${i.path} (${SOURCE[i.source] || i.source})`, 'info');
+  return i;
+}
+async function locateGit() {
+  let r; try { r = await invoke('git:locate'); } catch (e) { toast(cleanError(e.message), 'err'); return null; }
+  if (!r) return null;
+  const { saveSettings } = await import('./settings.mjs');
+  await saveSettings({ 'git.path': r.path });
+  G.checkedFor = undefined; await refreshGit();
+  toast(`Using ${r.version} — ${r.path}`, 'info');
+  return r;
+}

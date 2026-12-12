@@ -4,7 +4,24 @@
 
 TextMason is a desktop code and text editor for Windows, macOS and Linux. It brings together a command palette, split editors, an integrated terminal, language intelligence, a debugger and full Git with power tools such as column editing, macros, a clip library, 28 encodings, huge-file viewing and user tools. Ctrl+Click Java navigation is built in, with no plugins needed.
 
+![TextMason](docs/screens/01-editor-overview.png)
+
 Built with Electron and the Monaco editor (MIT). The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
+
+---
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screens/01-editor-overview.png" width="440" alt="Editor with the file explorer, syntax highlighting and minimap"><br>Editor with the file explorer, syntax highlighting and minimap | <img src="docs/screens/02-command-palette.png" width="440" alt="Command palette: every command, searchable"><br>Command palette: every command, searchable |
+| <img src="docs/screens/03-language-intelligence.png" width="440" alt="Code completion from a language server"><br>Code completion from a language server | <img src="docs/screens/04-integrated-terminal.png" width="440" alt="Integrated terminal running Git"><br>Integrated terminal running Git |
+| <img src="docs/screens/05-source-control.png" width="440" alt="Source Control: changes, commit message and compare with HEAD"><br>Source Control: changes, commit message and compare with HEAD | <img src="docs/screens/06-git-history-graph.png" width="440" alt="Git history graph with branches and tags"><br>Git history graph with branches and tags |
+| <img src="docs/screens/07-find-in-files.png" width="440" alt="Find in Files with results grouped by file"><br>Find in Files with results grouped by file | <img src="docs/screens/08-debugger.png" width="440" alt="Debugger paused at a breakpoint: call stack, variables, breakpoints"><br>Debugger paused at a breakpoint: call stack, variables, breakpoints |
+| <img src="docs/screens/09-merge-conflict.png" width="440" alt="Three-way merge view for a Git conflict"><br>Three-way merge view for a Git conflict | <img src="docs/screens/10-spell-check.png" width="440" alt="Spell check with suggested fixes"><br>Spell check with suggested fixes |
+| <img src="docs/screens/11-markdown-preview.png" width="440" alt="Live Markdown preview"><br>Live Markdown preview | <img src="docs/screens/12-compare-side-by-side.png" width="440" alt="Side-by-side compare of two files"><br>Side-by-side compare of two files |
+| <img src="docs/screens/13-light-theme-column-select.png" width="440" alt="Light theme with a column (multi-line) selection"><br>Light theme with a column (multi-line) selection | <img src="docs/screens/14-hex-view.png" width="440" alt="Hex view for binary files"><br>Hex view for binary files |
+| <img src="docs/screens/15-extensions.png" width="440" alt="Extensions: installed language and command extensions"><br>Extensions: installed language and command extensions | |
 
 ---
 
@@ -67,7 +84,7 @@ chmod +x TextMason-0.1.0-linux-x86_64.AppImage
 If it reports a missing `libfuse.so.2`, install FUSE 2 (Ubuntu/Debian: `sudo apt install libfuse2`; on Ubuntu 24.04 and later the package is `libfuse2t64`).
 
 ### Optional: set up Git
-TextMason uses the Git installed on your computer.
+TextMason uses the Git installed on your computer. It looks on PATH and in the standard install folders (Git for Windows, GitHub Desktop, Scoop, Homebrew, the Xcode Command Line Tools), so Git works in TextMason even when it is not on your PATH. **Git: Show Git Version** shows which Git it uses; **Git: Locate Git Executable…** (or the `git.path` setting) picks one by hand.
 1. Install Git: [git-scm.com](https://git-scm.com), or on Windows `winget install --id Git.Git -e --source winget`. Keep the installer's PATH option ("Git from the command line and also from 3rd-party software") and Git Credential Manager.
 2. **Close TextMason completely and reopen it** so it picks up the new PATH.
 3. In the TextMason terminal (``Ctrl+` ``):
@@ -78,14 +95,14 @@ TextMason uses the Git installed on your computer.
    ```
 4. Open a repository folder, or run **Git: Clone…** from the command palette (`Ctrl+Shift+P`). Choose **Trust Folder** when asked.
 
-If `git` is "not recognized" in PowerShell, Git is not on PATH. Add it for the current window with `$env:Path += ";C:\Program Files\Git\cmd"`, then make it permanent:
+If `git` is "not recognized" in a terminal outside TextMason, Git is not on PATH. Add it for the current window with `$env:Path += ";C:\Program Files\Git\cmd"`, then make it permanent:
 ```
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User") + ";C:\Program Files\Git\cmd", "User")
 ```
 Then restart TextMason.
 
 ### Optional: language features and debugging
-Code intelligence and debugging use the standard language servers and debug adapters for each language, installed separately (for example `typescript-language-server`, `pyright`, `gopls`, `rust-analyzer`, `jdtls`, `debugpy`). TextMason finds them on PATH; configure others in the `lsp.servers` setting and `.vscode/launch.json`.
+Code intelligence and debugging use the standard language servers and debug adapters for each language, installed separately (for example `typescript-language-server`, `pyright`, `gopls`, `rust-analyzer`, `jdtls`, `debugpy`). TextMason finds them on PATH; configure others in the `lsp.servers` setting and `.textmason/launch.json`.
 
 ---
 
@@ -118,7 +135,7 @@ Code intelligence and debugging use the standard language servers and debug adap
 | | Go to definition, find references | `F12`, `Shift+F12`, workspace symbols |
 | | Rename symbol | `F2` across files |
 | | Diagnostics, formatting, code actions | Errors and warnings inline, format document, quick fixes |
-| **Debugger** | Launch and attach | Configurations from `.vscode/launch.json`, any Debug Adapter Protocol adapter |
+| **Debugger** | Launch and attach | Configurations from `.textmason/launch.json`, any Debug Adapter Protocol adapter |
 | | Breakpoints | Gutter click, conditional, hit count, logpoints, function and exception breakpoints |
 | | Stepping | Continue `F5`, step over `F10`, into `F11`, out `Shift+F11` |
 | | Inspection | Call stack, variables, watch expressions, debug console |
@@ -132,6 +149,7 @@ Code intelligence and debugging use the standard language servers and debug adap
 | | Stash and tags | Create, apply, pop, drop stashes; create, push, delete tags |
 | | Conflicts | Three-way merge view; continue, skip or abort merges and rebases |
 | | Any command | **Run Git Command…**; sign-in prompts handled inside TextMason |
+| | Finds Git automatically | PATH plus the standard install folders; **Locate Git Executable…** or `git.path` to choose |
 | **Compare and preview** | Document compare | With the saved version or any other document, inline or side by side |
 | | Folder and binary compare | Compare two folders or two binary files |
 | | Preview | Live Markdown preview, HTML preview |

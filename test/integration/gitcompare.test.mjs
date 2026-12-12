@@ -30,7 +30,7 @@ test('FR-GIT-001..008 against a real repository with a merge conflict', async ()
   fs.symlinkSync(repo, path.join(tmp, 'link'));
   assert.match(await git.show(repo, 'HEAD', path.join(tmp, 'link', 'App.java')), /a = 100/); // symlinked path to the repo is inside
 
-  assert.equal(await createGit({ bin: 'git-does-not-exist' }).root(repo), null);
+  await assert.rejects(createGit({ bin: 'git-does-not-exist' }).root(repo), (e) => e.code === 'ENOGIT' && /Git was not found/.test(e.message));
 
   const log = await git.log(repo, path.join(repo, 'App.java'), 0); assert.deepEqual(log.map((c) => c.subject), ['main work', 'init']);
   assert.equal((await git.log(repo)).length, 2);

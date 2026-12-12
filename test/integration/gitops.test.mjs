@@ -325,7 +325,7 @@ test('long operations can be cancelled; spawn failure and messages', async () =>
   w(repo, '.git/hooks/pre-commit', '#!/bin/sh\nsleep 5\n'); fs.chmodSync(path.join(repo, '.git/hooks/pre-commit'), 0o755); w(repo, 's.txt', 's');
   await assert.rejects(g.commit(repo, { message: 'slow', all: true }), /Cancelled/);
   assert.ok(started.some((e) => e.state === 'end'));
-  await assert.rejects(createGit({ bin: 'git-does-not-exist-tm', trust }).blame(repo, 'x'), /not installed/);
+  await assert.rejects(createGit({ bin: 'git-does-not-exist-tm', trust }).blame(repo, 'x'), /Git was not found/);
   assert.equal(gitMessage('', '', 3), 'git exited with code 3');
   assert.equal(gitMessage('hint: x\nfatal: y\n', ''), 'fatal: y');
   assert.equal(gitMessage('', 'out\n'), 'out');

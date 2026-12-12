@@ -32,25 +32,34 @@ export const gitMessage = (stderr, stdout, code) => (String(stderr || '').trim()
   .split('\n').filter((l) => !l.startsWith('hint:')).slice(0, 15).join('\n').trim();
 
 /** trust: {isTrusted(dir), request(dir, reason)} — the app's workspace trust service (src/main/trust.mjs). */
-export function createGit({ execFile = nodeExecFile, spawn = nodeSpawn, bin = 'git', trust = NO_TRUST, askpass = null, onProgress = () => {} } = {}) {
+/**
+ * bin: the Git executable, or a function returning it (null when Git cannot be found). onMissing: called when the
+ * executable could not be started, so the caller can look for it again. missingHint: what to tell the user then.
+ */
+export function createGit({ execFile = nodeExecFile, spawn = nodeSpawn, bin = 'git', trust = NO_TRUST, askpass = null, onProgress = () => {}, onMissing = () => {}, missingHint = '' } = {}) {
+  const missing = () => Object.assign(new Error(['Git was not found.', missingHint].filter(Boolean).join(' ')), { code: 'ENOGIT' });
+  const binary = () => { const b = typeof bin === 'function' ? bin() : bin; if (!b) throw missing(); return b; };
+  const notStarted = (e) => { if (e.code !== 'ENOENT') return e; onMissing(); return missing(); };
   const run = (cwd, args, { buffer = false, config = [] } = {}) => new Promise((resolve, reject) => {
-    execFile(bin, [...SAFE_CONFIG, ...config, ...args], { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: buffer ? 'buffer' : 'utf8', env: { ...process.env, ...BASE_ENV, GIT_OPTIONAL_LOCKS: '0' } }, (err, stdout, stderr) => {
-      if (err) { const e = new Error(String(stderr || err.message).trim().split('\n')[0] || 'git failed'); e.code = err.code; return reject(e); }
+    let b; try { b = binary(); } catch (e) { return reject(e); }
+    execFile(b, [...SAFE_CONFIG, ...config, ...args], { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: buffer ? 'buffer' : 'utf8', env: { ...process.env, ...BASE_ENV, GIT_OPTIONAL_LOCKS: '0' } }, (err, stdout, stderr) => {
+      if (err) { if (err.code === 'ENOENT') return reject(notStarted(err)); const e = new Error(String(stderr || err.message).trim().split('\n')[0] || 'git failed'); e.code = err.code; return reject(e); }
       resolve(stdout);
     });
   });
   const ops = new Map(); let opSeq = 0;
   /** Spawned git with stdin, progress events and cancellation. Resolves {code, stdout, stderr}; rejects on failure unless allowFail. */
   const proc = (cwd, args, { config = SAFE_CONFIG, env = {}, input = null, title = null, allowFail = false } = {}) => new Promise((resolve, reject) => {
+    let b; try { b = binary(); } catch (e) { return reject(e); }
     const op = ++opSeq; let stdout = ''; let stderr = ''; let cancelled = false; let settled = false;
-    const child = spawn(bin, [...config, ...args], { cwd, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, ...BASE_ENV, ...env } });
+    const child = spawn(b, [...config, ...args], { cwd, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, ...BASE_ENV, ...env } });
     ops.set(op, () => { cancelled = true; killTree(child); });
     if (title) onProgress({ op, title, state: 'start' });
     const done = (fn) => { if (settled) return; settled = true; ops.delete(op); if (title) onProgress({ op, state: 'end' }); fn(); };
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; if (title) { const line = d.split(/[\r\n]+/).filter((l) => l.trim()).pop(); if (line) onProgress({ op, state: 'progress', text: line.trim() }); } });
-    child.on('error', (e) => done(() => reject(Object.assign(new Error(e.code === 'ENOENT' ? 'Git is not installed or not on PATH' : e.message), { code: e.code }))));
+    child.on('error', (e) => done(() => reject(e.code === 'ENOENT' ? notStarted(e) : Object.assign(new Error(e.message), { code: e.code }))));
     child.on('close', (code) => done(() => {
       if (cancelled) return reject(Object.assign(new Error('Cancelled'), { cancelled: true }));
       if (code === 0 || allowFail) return resolve({ code, stdout, stderr });
@@ -125,10 +134,10 @@ export function createGit({ execFile = nodeExecFile, spawn = nodeSpawn, bin = 'g
     run,
     cancel(op) { const k = ops.get(Number(op)); if (k) k(); return !!k; },
 
-    /** Repository top-level for a folder or file, or null when not in a repository / git missing. */
+    /** Repository top-level for a folder or file, or null when it is not in a repository. Rejects (code ENOGIT) when Git is missing. */
     async root(p) {
       let dir = p; try { if (!fs.statSync(p).isDirectory()) dir = path.dirname(p); } catch { return null; }
-      try { return path.resolve((await run(dir, ['rev-parse', '--show-toplevel'])).trim()); } catch { return null; }
+      try { return path.resolve((await run(dir, ['rev-parse', '--show-toplevel'])).trim()); } catch (e) { if (e.code === 'ENOGIT') throw e; return null; }
     },
     async status(root) {
       const branchOf = () => run(root, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => run(root, ['rev-parse', '--short', 'HEAD']).then((h) => `(detached ${h.trim()})`)).catch(() => '(no branch)');

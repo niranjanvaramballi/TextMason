@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   'files.documentClasses': [{ name: 'Makefile', patterns: ['Makefile', '*.mk'], insertSpaces: false, tabSize: 8 }, { name: 'Python', patterns: ['*.py', '*.pyw'], insertSpaces: true, tabSize: 4 }, { name: 'YAML', patterns: ['*.yml', '*.yaml'], insertSpaces: true, tabSize: 2 }, { name: 'Windows batch', patterns: ['*.bat', '*.cmd'], eol: 'CRLF' }],
   'diff.inline': false, 'diff.ignoreWhitespace': false, 'diff.ignoreCase': false, 'diff.ignoreBlank': false, 'diff.ignoreEol': true, 'diff.collapse': false, 'diff.context': 3, 'diff.view': 'editor', 'diff.granularity': 'word',
   'merge.autoMergeNonConflicting': true, 'merge.ignoreWhitespace': false,
+  'git.path': '', // ---- git: Git executable; empty = PATH, then the standard install folders
   'git.pullRebase': false, // ---- git: pull with --rebase instead of a merge
   'java.navigation.enabled': true, 'java.index.exclude': ['target', 'build', 'out', 'bin', '.gradle'],
   'terminal.shell.windows': 'cmd.exe', 'terminal.shell.osx': '', 'terminal.shell.linux': '',
