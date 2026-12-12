@@ -24,7 +24,9 @@
     "test:junit": "node --test --test-reporter=junit --test-reporter-destination=reports/junit.xml --test-reporter=spec --test-reporter-destination=stdout test/*.test.mjs test/integration/*.test.mjs",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=95 --test-coverage-branches=95 --test-coverage-functions=95 --test-reporter=lcov --test-reporter-destination=reports/lcov.info --test-reporter=spec --test-reporter-destination=stdout test/*.test.mjs test/integration/*.test.mjs",
     "coverage:ui": "node scripts/renderer-coverage.mjs reports/renderer-coverage.json",
-    "protect": "node scripts/protect.mjs"
+    "protect": "node scripts/protect.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -36,6 +38,7 @@
     "nspell": "^2.1.5"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "electron": "^45.6.2",
     "electron-builder": "^26.0.0",
     "javascript-obfuscator": "^4.2.2"

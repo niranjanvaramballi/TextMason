@@ -1,0 +1,32 @@
+[package]
+name = "tm-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[[bin]]
+# Scripted language server used by the integration tests (never shipped: it is not a dependency of the app).
+name = "fake-lsp"
+path = "tests/fake_lsp/main.rs"
+test = false
+doctest = false
+
+[dependencies]
+tm-core.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# settings.json access (lsp.enabled, lsp.log, lsp.servers)
+tm-files = { path = "../tm-files" }
+# the shared workspace-trust list (language servers that live inside a workspace need trust)
+tm-trust = { path = "../tm-trust" }
+
+# Process-group signals (a server may start helpers; the whole group is stopped) and access(2) for the executable check.
+# Already part of the dependency tree through tokio and portable-pty.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio.workspace = true

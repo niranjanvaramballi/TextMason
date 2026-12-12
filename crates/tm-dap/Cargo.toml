@@ -1,0 +1,19 @@
+[package]
+name = "tm-dap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-trust = { path = "../tm-trust" }
+serde_json.workspace = true
+# sockets for TCP debug adapters (dlv, js-debug, java-debug)
+tokio = { workspace = true, features = ["net"] }
+
+# the adapter's process group is signalled to take down the adapter and the debuggee it started
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

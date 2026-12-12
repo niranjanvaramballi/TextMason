@@ -1,0 +1,24 @@
+[package]
+name = "tm-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-files = { path = "../tm-files" } # settings.json (node.path, extension settings)
+serde_json.workspace = true
+tokio.workspace = true
+# manifest patterns and workspace globs (already in the app through tm-search)
+regex = "1"
+# ZIP entries are raw deflate streams; pure-Rust backend, no C code (MIT/Apache-2.0)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# CRC-32 of ZIP entries (MIT/Apache-2.0, already pulled in by flate2)
+crc32fast = "1"
+# Unicode normalisation so names that differ only in NFC/NFD count as one file (MIT/Apache-2.0)
+unicode-normalization = "0.1"
+# per-host secret key and staging tokens from the OS random source (same crate tm-files uses)
+getrandom = "0.3"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
