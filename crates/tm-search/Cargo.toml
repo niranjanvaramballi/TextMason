@@ -1,0 +1,22 @@
+[package]
+name = "tm-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Fast path for Find in Files patterns (linear time, Unicode case folding); same engine the other crates already pull in
+regex = "1"
+# Only for patterns the JS engine accepts and `regex` rejects (lookaround, backreferences) and for the Java lexer's lookaheads
+fancy-regex = "0.14"
+# Fallback-encoding decoding for non-UTF-8 files (Windows-125x, Shift JIS, GBK, ...), as iconv-lite did in the JS version
+encoding_rs = "0.8"
+# Folder comparison hashes (SHA-1 hex, same digest as the JS version reported)
+sha1 = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,17 @@
+[package]
+name = "tm-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Legacy code pages (Shift JIS, GBK, Big5, windows-125x ...): the same tables Firefox uses, ~1 MB of code.
+encoding_rs = "0.8"
+# Moves files to the Recycle Bin / Trash; on Linux it only adds libc, log and a few tiny crates, on Windows/macOS it reuses the OS bindings Tauri already links.
+trash = "5"
+
+[dev-dependencies]
+tokio = { workspace = true }

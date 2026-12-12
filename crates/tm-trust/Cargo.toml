@@ -1,0 +1,17 @@
+[package]
+name = "tm-trust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde_json.workspace = true
+
+# Folder identity on Windows needs the volume serial number and file index, which std only offers as unstable API.
+# windows-sys is already part of the dependency tree through Tauri.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tokio.workspace = true

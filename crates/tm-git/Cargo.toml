@@ -1,0 +1,22 @@
+[package]
+name = "tm-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-trust = { path = "../tm-trust" }
+serde.workspace = true
+serde_json.workspace = true
+# the credential prompt server listens on a local socket
+tokio = { workspace = true, features = ["net"] }
+# 192-bit askpass tokens must come from the OS random source
+getrandom = "0.3"
+
+# process-group signals for cancelling a Git operation and everything it started
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

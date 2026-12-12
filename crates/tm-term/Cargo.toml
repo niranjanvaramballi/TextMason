@@ -1,0 +1,16 @@
+[package]
+name = "tm-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# real pseudo-terminal: ConPTY on Windows, openpty on unix (MIT)
+portable-pty = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+# signals for the process-tree kill (already pulled in by portable-pty)
+libc = "0.2"

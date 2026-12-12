@@ -23,7 +23,11 @@ for (const [pkg, to, files] of [['xterm', 'xterm', ['css/xterm.css', 'lib/xterm.
 const html = path.join(out, 'index.html');
 let s = fs.readFileSync(html, 'utf8');
 const before = s;
-s = s.replace("connect-src 'self';", "connect-src 'self' ipc: http://ipc.localhost;");
+s = s.replace("connect-src 'self';", "connect-src 'self' ipc: http://ipc.localhost;")
+  // Windows serves custom schemes as http://<scheme>.localhost
+  .replace(/(img-src [^;]*)textmason-preview:/, '$1textmason-preview: http://textmason-preview.localhost')
+  .replace('frame-src textmason-preview:', 'frame-src textmason-preview: http://textmason-preview.localhost')
+  .replace('child-src textmason-preview:', 'child-src textmason-preview: http://textmason-preview.localhost');
 if (s === before) throw new Error('index.html CSP did not contain the expected connect-src; update scripts/build-web.mjs');
 fs.writeFileSync(html, s);
 

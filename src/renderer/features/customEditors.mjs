@@ -4,6 +4,8 @@ import { registry } from '../commands.mjs';
 import { state, emitter } from '../state.mjs';
 import { quickPick, inputBox, toast } from '../ui.mjs';
 import { renderMarkdown } from '/core/markdown.mjs';
+/** Address of the preview origin for a registered folder (the shell knows the platform's form of the scheme). */
+const previewBase = (token) => (window.textmason.previewBase ? window.textmason.previewBase(token) : `textmason-preview://${token}/`);
 import * as wb from '../workbench.mjs';
 /* global monaco */
 
@@ -113,9 +115,9 @@ async function mountPreview({ doc, group, host }) {
   const isHtml = /html?$/.test(src.language) || /\.html?$/i.test(src.path || '');
   const frame = el('iframe', { class: 'preview-frame', title: 'Preview', sandbox: isHtml ? 'allow-scripts' : '', referrerpolicy: 'no-referrer' });
   host.append(el('div', { class: 'ctoolbar' }, el('strong', {}, 'Preview'), el('span', { class: 'muted' }, src.displayName + (isHtml ? ' · refreshes on save' : ' · live')), el('span', { style: { flex: 1 } }), src.path ? el('button', { class: 'btn small', onclick: () => invoke('shell:openExternal', 'file://' + src.path).catch(() => toast('Open the file from your file manager to use an external browser.', 'info')) }, 'Open in browser') : null), frame);
-  const base = token ? `textmason-preview://${token}/` : '';
+  const base = token ? previewBase(token) : '';
   const render = () => {
-    if (isHtml && src.path) { frame.src = `textmason-preview://${token}/${encodeURIComponent(basename(src.path))}?t=${Date.now()}`; return; }
+    if (isHtml && src.path) { frame.src = `${previewBase(token)}${encodeURIComponent(basename(src.path))}?t=${Date.now()}`; return; }
     const body = renderMarkdown(src.model.getValue());
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8">${base ? `<base href="${base}">` : ''}<style>body{font:15px/1.6 system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 24px;color:#222}pre{background:#f5f3ef;padding:12px;border-radius:6px;overflow:auto}code{font-family:Consolas,Menlo,monospace;background:#f5f3ef;padding:1px 4px;border-radius:3px}pre code{padding:0;background:none}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}blockquote{border-left:3px solid #e8743b;margin:0;padding-left:12px;color:#555}img{max-width:100%}h1,h2{border-bottom:1px solid #eee;padding-bottom:4px}</style></head><body>${body}</body></html>`;
   };

@@ -1,0 +1,1327 @@
+[
+ {
+  "label": "&File",
+  "submenu": [
+   {
+    "label": "New File",
+    "id": "file.new"
+   },
+   {
+    "label": "New from Template…",
+    "id": "file.newFromTemplate"
+   },
+   {
+    "label": "Open File…",
+    "id": "file.open"
+   },
+   {
+    "label": "Open Folder…",
+    "id": "file.openFolder"
+   },
+   {
+    "label": "Open Recent",
+    "recent": true
+   },
+   {
+    "label": "Reopen Closed File",
+    "id": "file.reopenClosed"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Save",
+    "id": "file.save"
+   },
+   {
+    "label": "Save As…",
+    "id": "file.saveAs"
+   },
+   {
+    "label": "Save All",
+    "id": "file.saveAll"
+   },
+   {
+    "label": "Save with Encoding…",
+    "id": "file.saveWithEncoding"
+   },
+   {
+    "label": "Reopen with Encoding…",
+    "id": "file.reopenWithEncoding"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Revert File",
+    "id": "file.revert"
+   },
+   {
+    "label": "Toggle Read-Only",
+    "id": "file.toggleReadOnly"
+   },
+   {
+    "label": "File Properties",
+    "id": "file.properties"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Print…",
+    "id": "file.print"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Close",
+    "id": "file.close"
+   },
+   {
+    "label": "Close All",
+    "id": "file.closeAll"
+   },
+   {
+    "label": "Close Others",
+    "id": "file.closeOthers"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Settings",
+    "id": "workbench.openSettings"
+   },
+   {
+    "separator": true
+   },
+   {
+    "role": "quit",
+    "label": "Exit"
+   }
+  ]
+ },
+ {
+  "label": "&Edit",
+  "submenu": [
+   {
+    "label": "Undo",
+    "id": "edit.undo"
+   },
+   {
+    "label": "Redo",
+    "id": "edit.redo"
+   },
+   {
+    "label": "Undo to Last Save",
+    "id": "edit.undoToSave"
+   },
+   {
+    "separator": true
+   },
+   {
+    "role": "cut"
+   },
+   {
+    "role": "copy"
+   },
+   {
+    "role": "paste"
+   },
+   {
+    "label": "Paste from History…",
+    "id": "edit.pasteFromHistory"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Select All",
+    "id": "edit.selectAll"
+   },
+   {
+    "label": "Select All Occurrences",
+    "id": "editor.action.selectHighlights"
+   },
+   {
+    "label": "Add Next Occurrence",
+    "id": "editor.action.addSelectionToNextFindMatch"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Line",
+    "submenu": [
+     {
+      "label": "Duplicate Line/Selection",
+      "id": "edit.duplicate"
+     },
+     {
+      "label": "Delete Line",
+      "id": "editor.action.deleteLines"
+     },
+     {
+      "label": "Move Line Up",
+      "id": "editor.action.moveLinesUpAction"
+     },
+     {
+      "label": "Move Line Down",
+      "id": "editor.action.moveLinesDownAction"
+     },
+     {
+      "label": "Join Lines",
+      "id": "text.joinLines"
+     },
+     {
+      "label": "Join Lines with Spaces",
+      "id": "text.joinLinesSpaces"
+     },
+     {
+      "label": "Split Lines at Width…",
+      "id": "text.splitLines"
+     },
+     {
+      "label": "Insert Line Above",
+      "id": "editor.action.insertLineBefore"
+     },
+     {
+      "label": "Insert Line Below",
+      "id": "editor.action.insertLineAfter"
+     },
+     {
+      "label": "Transpose Letters",
+      "id": "editor.action.transposeLetters"
+     }
+    ]
+   },
+   {
+    "label": "Transpose",
+    "submenu": [
+     {
+      "label": "Characters",
+      "id": "edit.transposeChars"
+     },
+     {
+      "label": "Words",
+      "id": "edit.transposeWords"
+     },
+     {
+      "label": "Lines",
+      "id": "edit.transposeLines"
+     }
+    ]
+   },
+   {
+    "label": "Paragraph",
+    "submenu": [
+     {
+      "label": "Reflow to Wrap Column",
+      "id": "text.reflowParagraph"
+     },
+     {
+      "label": "Join Lines of Each Paragraph",
+      "id": "text.joinParagraphs"
+     }
+    ]
+   },
+   {
+    "label": "Case",
+    "submenu": [
+     {
+      "label": "UPPERCASE",
+      "id": "text.upper"
+     },
+     {
+      "label": "lowercase",
+      "id": "text.lower"
+     },
+     {
+      "label": "Title Case",
+      "id": "text.title"
+     },
+     {
+      "label": "Sentence case",
+      "id": "text.sentence"
+     },
+     {
+      "label": "iNVERT cASE",
+      "id": "text.invert"
+     }
+    ]
+   },
+   {
+    "label": "Indent & Whitespace",
+    "submenu": [
+     {
+      "label": "Indent",
+      "id": "editor.action.indentLines"
+     },
+     {
+      "label": "Outdent",
+      "id": "editor.action.outdentLines"
+     },
+     {
+      "label": "Tabs to Spaces",
+      "id": "text.tabsToSpaces"
+     },
+     {
+      "label": "Leading Spaces to Tabs",
+      "id": "text.spacesToTabs"
+     },
+     {
+      "label": "Trim Trailing Whitespace",
+      "id": "text.trimTrailing"
+     },
+     {
+      "label": "Trim Leading Whitespace",
+      "id": "text.trimLeading"
+     },
+     {
+      "label": "Trim Both",
+      "id": "text.trimBoth"
+     }
+    ]
+   },
+   {
+    "label": "Comment",
+    "submenu": [
+     {
+      "label": "Toggle Line Comment",
+      "id": "editor.action.commentLine"
+     },
+     {
+      "label": "Toggle Block Comment",
+      "id": "editor.action.blockComment"
+     }
+    ]
+   },
+   {
+    "label": "Insert",
+    "submenu": [
+     {
+      "label": "Date/Time",
+      "id": "edit.insertDateTime"
+     },
+     {
+      "label": "File Contents…",
+      "id": "edit.insertFile"
+     },
+     {
+      "label": "Special Character…",
+      "id": "edit.insertChar"
+     },
+     {
+      "label": "Column Editor…",
+      "id": "edit.columnEditor"
+     }
+    ]
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Block Select Mode",
+    "id": "edit.toggleBlockSelect"
+   },
+   {
+    "label": "Toggle Overtype",
+    "id": "edit.toggleOvertype"
+   }
+  ]
+ },
+ {
+  "label": "&Search",
+  "submenu": [
+   {
+    "label": "Find",
+    "id": "actions.find"
+   },
+   {
+    "label": "Replace",
+    "id": "editor.action.startFindReplaceAction"
+   },
+   {
+    "label": "Advanced Find / Replace…",
+    "id": "search.advanced"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Find in Files…",
+    "id": "search.findInFiles"
+   },
+   {
+    "label": "Replace in Files…",
+    "id": "search.replaceInFiles"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Go to Line…",
+    "id": "nav.gotoLine"
+   },
+   {
+    "label": "Go to Matching Bracket",
+    "id": "editor.action.jumpToBracket"
+   },
+   {
+    "label": "Go to Definition",
+    "id": "editor.action.revealDefinition"
+   },
+   {
+    "label": "Go to Symbol in File…",
+    "id": "nav.gotoSymbol"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Navigate Back",
+    "id": "nav.back"
+   },
+   {
+    "label": "Navigate Forward",
+    "id": "nav.forward"
+   },
+   {
+    "label": "Go to Last Edit Location",
+    "id": "nav.lastEdit"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Bookmarks",
+    "submenu": [
+     {
+      "label": "Toggle Bookmark",
+      "id": "bookmark.toggle"
+     },
+     {
+      "label": "Next Bookmark",
+      "id": "bookmark.next"
+     },
+     {
+      "label": "Previous Bookmark",
+      "id": "bookmark.prev"
+     },
+     {
+      "label": "Clear Bookmarks",
+      "id": "bookmark.clear"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Bookmark Lines Matching…",
+      "id": "bookmark.markMatching"
+     },
+     {
+      "label": "Inverse Bookmarks",
+      "id": "bookmark.inverse"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Copy Bookmarked Lines",
+      "id": "bookmark.copyLines"
+     },
+     {
+      "label": "Cut Bookmarked Lines",
+      "id": "bookmark.cutLines"
+     },
+     {
+      "label": "Delete Bookmarked Lines",
+      "id": "bookmark.deleteLines"
+     },
+     {
+      "label": "Delete Unmarked Lines",
+      "id": "bookmark.deleteUnmarked"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "label": "&View",
+  "submenu": [
+   {
+    "label": "Command Palette…",
+    "id": "workbench.commandPalette"
+   },
+   {
+    "label": "Quick Open…",
+    "id": "workbench.quickOpen"
+   },
+   {
+    "label": "Switch Document…",
+    "id": "workbench.switchDocument"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Toggle Side Bar",
+    "id": "view.toggleSidebar"
+   },
+   {
+    "label": "Toggle Panel",
+    "id": "view.togglePanel"
+   },
+   {
+    "label": "Toggle Status Bar",
+    "id": "view.toggleStatusBar"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Explorer",
+    "id": "view.explorer"
+   },
+   {
+    "label": "Search",
+    "id": "view.search"
+   },
+   {
+    "label": "Outline / Function List",
+    "id": "view.outline"
+   },
+   {
+    "label": "Clip Library",
+    "id": "view.clips"
+   },
+   {
+    "label": "Macros & Tools",
+    "id": "view.macros"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Split Editor",
+    "id": "view.split"
+   },
+   {
+    "label": "Toggle Split Orientation",
+    "id": "view.splitOrientation"
+   },
+   {
+    "label": "Clone Document to Other Group",
+    "id": "view.clone"
+   },
+   {
+    "label": "Move Document to Other Group",
+    "id": "view.moveToOther"
+   },
+   {
+    "label": "Synchronized Scrolling",
+    "id": "view.syncScroll"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Word Wrap",
+    "id": "view.wordWrap"
+   },
+   {
+    "label": "Spell Check",
+    "id": "spell.toggle"
+   },
+   {
+    "label": "Show Whitespace",
+    "id": "view.whitespace"
+   },
+   {
+    "label": "Show End of Line",
+    "id": "view.eol"
+   },
+   {
+    "label": "Indent Guides",
+    "id": "view.indentGuides"
+   },
+   {
+    "label": "Line Numbers",
+    "id": "view.lineNumbers"
+   },
+   {
+    "label": "Minimap / Document Map",
+    "id": "view.minimap"
+   },
+   {
+    "label": "Column Rulers…",
+    "id": "view.rulers"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Zoom In",
+    "id": "view.zoomIn"
+   },
+   {
+    "label": "Zoom Out",
+    "id": "view.zoomOut"
+   },
+   {
+    "label": "Reset Zoom",
+    "id": "view.zoomReset"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Full Screen",
+    "id": "view.fullscreen"
+   },
+   {
+    "label": "Always on Top",
+    "id": "view.alwaysOnTop"
+   },
+   {
+    "label": "Fold All",
+    "id": "editor.foldAll"
+   },
+   {
+    "label": "Unfold All",
+    "id": "editor.unfoldAll"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Hex View",
+    "id": "view.hex"
+   },
+   {
+    "label": "Markdown / HTML Preview",
+    "id": "view.preview"
+   },
+   {
+    "label": "Follow (Tail) Mode",
+    "id": "view.tail"
+   },
+   {
+    "label": "Document Statistics",
+    "id": "view.stats"
+   }
+  ]
+ },
+ {
+  "label": "&Language",
+  "submenu": [
+   {
+    "label": "Change Language Mode…",
+    "id": "lang.change"
+   },
+   {
+    "label": "Define Your Language…",
+    "id": "lang.define"
+   },
+   {
+    "label": "Reload User Languages",
+    "id": "lang.reload"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Format Document",
+    "id": "editor.action.formatDocument"
+   },
+   {
+    "label": "Change End of Line…",
+    "id": "file.changeEol"
+   },
+   {
+    "label": "Change Indentation…",
+    "id": "file.changeIndent"
+   }
+  ]
+ },
+ {
+  "label": "&Text",
+  "submenu": [
+   {
+    "label": "Sort Lines…",
+    "id": "text.sortDialog"
+   },
+   {
+    "label": "Sort Ascending",
+    "id": "text.sortAsc"
+   },
+   {
+    "label": "Sort Descending",
+    "id": "text.sortDesc"
+   },
+   {
+    "label": "Remove Duplicate Lines",
+    "id": "text.dedupe"
+   },
+   {
+    "label": "Remove Consecutive Duplicates",
+    "id": "text.dedupeConsecutive"
+   },
+   {
+    "label": "Delete Blank Lines",
+    "id": "text.deleteBlank"
+   },
+   {
+    "label": "Reverse Lines",
+    "id": "text.reverse"
+   },
+   {
+    "label": "Shuffle Lines",
+    "id": "text.shuffle"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Align on…",
+    "id": "text.align"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Encode / Decode",
+    "submenu": [
+     {
+      "label": "Base64 Encode",
+      "id": "text.b64enc"
+     },
+     {
+      "label": "Base64 Decode",
+      "id": "text.b64dec"
+     },
+     {
+      "label": "URL Encode (full)",
+      "id": "text.urlenc"
+     },
+     {
+      "label": "URL Encode (selective)",
+      "id": "text.urlencSel"
+     },
+     {
+      "label": "URL Decode",
+      "id": "text.urldec"
+     },
+     {
+      "label": "HTML Entity Encode",
+      "id": "text.htmlenc"
+     },
+     {
+      "label": "HTML Entity Decode",
+      "id": "text.htmldec"
+     },
+     {
+      "label": "JSON Escape",
+      "id": "text.jsonEsc"
+     },
+     {
+      "label": "JSON Unescape",
+      "id": "text.jsonUnesc"
+     }
+    ]
+   },
+   {
+    "label": "Format",
+    "submenu": [
+     {
+      "label": "JSON Pretty Print",
+      "id": "text.jsonPretty"
+     },
+     {
+      "label": "JSON Minify",
+      "id": "text.jsonMinify"
+     },
+     {
+      "label": "XML Pretty Print",
+      "id": "text.xmlPretty"
+     },
+     {
+      "label": "Format SQL",
+      "id": "text.sqlFormat"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Validate JSON",
+      "id": "text.jsonValidate"
+     },
+     {
+      "label": "Validate XML",
+      "id": "text.xmlValidate"
+     }
+    ]
+   },
+   {
+    "label": "Convert",
+    "submenu": [
+     {
+      "label": "JSON to XML",
+      "id": "text.jsonToXml"
+     },
+     {
+      "label": "XML to JSON",
+      "id": "text.xmlToJson"
+     },
+     {
+      "label": "Unix Timestamp ↔ Date",
+      "id": "text.timestamp"
+     },
+     {
+      "label": "Insert UUID",
+      "id": "text.uuid"
+     }
+    ]
+   },
+   {
+    "label": "Hash to Clipboard",
+    "submenu": [
+     {
+      "label": "MD5",
+      "id": "text.md5"
+     },
+     {
+      "label": "SHA-1",
+      "id": "text.sha1"
+     },
+     {
+      "label": "SHA-256",
+      "id": "text.sha256"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "label": "&Compare",
+  "submenu": [
+   {
+    "label": "Compare Two Documents…",
+    "id": "compare.two"
+   },
+   {
+    "label": "Compare with Saved",
+    "id": "compare.withSaved"
+   },
+   {
+    "label": "Compare Clipboard with Document",
+    "id": "compare.withClipboard"
+   },
+   {
+    "label": "Compare Selections",
+    "id": "compare.selections"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Compare Folders…",
+    "id": "compare.folders"
+   },
+   {
+    "label": "Compare Binary Files…",
+    "id": "compare.binary"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Next Difference",
+    "id": "compare.next"
+   },
+   {
+    "label": "Previous Difference",
+    "id": "compare.prev"
+   },
+   {
+    "label": "Export Comparison Report…",
+    "id": "compare.export"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Merge Two Files…",
+    "id": "merge.twoWay"
+   },
+   {
+    "label": "Merge Three Files (with Base)…",
+    "id": "merge.threeWay"
+   },
+   {
+    "label": "Resolve Conflict Markers in Merge View",
+    "id": "merge.resolveMarkers"
+   },
+   {
+    "label": "Remove Conflict Markers…",
+    "id": "merge.stripMarkers"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Git",
+    "submenu": [
+     {
+      "label": "Show Source Control",
+      "id": "view.git"
+     },
+     {
+      "label": "Refresh Status",
+      "id": "git.refresh"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Compare with HEAD",
+      "id": "git.compareWithHead"
+     },
+     {
+      "label": "Compare Staged with HEAD",
+      "id": "git.compareStaged"
+     },
+     {
+      "label": "File History…",
+      "id": "git.fileHistory"
+     },
+     {
+      "label": "Compare Commits…",
+      "id": "git.compareCommits"
+     },
+     {
+      "label": "Compare Branches…",
+      "id": "git.compareBranches"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Stage Current File",
+      "id": "git.stageFile"
+     },
+     {
+      "label": "Unstage Current File",
+      "id": "git.unstageFile"
+     },
+     {
+      "label": "Resolve Conflict in Merge View",
+      "id": "git.resolveConflict"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Commit",
+      "id": "git.commit"
+     },
+     {
+      "label": "Commit All",
+      "id": "git.commitAll"
+     },
+     {
+      "label": "Commit (Amend)",
+      "id": "git.commitAmend"
+     },
+     {
+      "label": "Discard Changes in Current File…",
+      "id": "git.discardFile"
+     },
+     {
+      "label": "Toggle Blame Annotations",
+      "id": "git.toggleBlame"
+     },
+     {
+      "label": "Show History (Graph)",
+      "id": "git.showGraph"
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Fetch",
+      "id": "git.fetch"
+     },
+     {
+      "label": "Pull",
+      "id": "git.pull"
+     },
+     {
+      "label": "Push",
+      "id": "git.push"
+     },
+     {
+      "label": "Sync (Pull then Push)",
+      "id": "git.sync"
+     },
+     {
+      "label": "Publish Branch",
+      "id": "git.publish"
+     },
+     {
+      "label": "Push (Force with Lease)…",
+      "id": "git.forcePush"
+     },
+     {
+      "label": "Branch",
+      "submenu": [
+       {
+        "label": "Switch Branch / Checkout…",
+        "id": "git.checkout"
+       },
+       {
+        "label": "Create Branch…",
+        "id": "git.createBranch"
+       },
+       {
+        "label": "Create Branch From…",
+        "id": "git.createBranchFrom"
+       },
+       {
+        "label": "Rename Branch…",
+        "id": "git.renameBranch"
+       },
+       {
+        "label": "Delete Branch…",
+        "id": "git.deleteBranch"
+       },
+       {
+        "separator": true
+       },
+       {
+        "label": "Merge Branch into Current…",
+        "id": "git.merge"
+       },
+       {
+        "label": "Rebase Current Branch onto…",
+        "id": "git.rebase"
+       },
+       {
+        "label": "Interactive Rebase…",
+        "id": "git.rebaseInteractive"
+       },
+       {
+        "label": "Cherry-Pick…",
+        "id": "git.cherryPick"
+       },
+       {
+        "label": "Revert Commit…",
+        "id": "git.revert"
+       },
+       {
+        "label": "Reset Current Branch…",
+        "id": "git.reset"
+       },
+       {
+        "separator": true
+       },
+       {
+        "label": "Continue",
+        "id": "git.continue"
+       },
+       {
+        "label": "Skip",
+        "id": "git.skip"
+       },
+       {
+        "label": "Abort",
+        "id": "git.abort"
+       }
+      ]
+     },
+     {
+      "label": "Stash",
+      "submenu": [
+       {
+        "label": "Stash…",
+        "id": "git.stash"
+       },
+       {
+        "label": "Apply Stash…",
+        "id": "git.stashApply"
+       },
+       {
+        "label": "Pop Stash…",
+        "id": "git.stashPop"
+       },
+       {
+        "label": "Show Stash…",
+        "id": "git.stashShow"
+       },
+       {
+        "label": "Drop Stash…",
+        "id": "git.stashDrop"
+       }
+      ]
+     },
+     {
+      "label": "Tags & Remotes",
+      "submenu": [
+       {
+        "label": "Create Tag…",
+        "id": "git.createTag"
+       },
+       {
+        "label": "Delete Tag…",
+        "id": "git.deleteTag"
+       },
+       {
+        "label": "Push Tag…",
+        "id": "git.pushTag"
+       },
+       {
+        "separator": true
+       },
+       {
+        "label": "Add Remote…",
+        "id": "git.addRemote"
+       },
+       {
+        "label": "Rename Remote…",
+        "id": "git.renameRemote"
+       },
+       {
+        "label": "Remove Remote…",
+        "id": "git.removeRemote"
+       }
+      ]
+     },
+     {
+      "separator": true
+     },
+     {
+      "label": "Delete Untracked Files…",
+      "id": "git.clean"
+     },
+     {
+      "label": "Clone…",
+      "id": "git.clone"
+     },
+     {
+      "label": "Initialize Repository…",
+      "id": "git.init"
+     },
+     {
+      "label": "Run Git Command…",
+      "id": "git.runCommand"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "label": "&Run",
+  "submenu": [
+   {
+    "label": "Start Debugging",
+    "id": "debug.start"
+   },
+   {
+    "label": "Select and Start Debugging…",
+    "id": "debug.selectAndStart"
+   },
+   {
+    "label": "Stop Debugging",
+    "id": "debug.stop"
+   },
+   {
+    "label": "Restart Debugging",
+    "id": "debug.restart"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Continue / Pause",
+    "id": "debug.continue"
+   },
+   {
+    "label": "Step Over",
+    "id": "debug.stepOver"
+   },
+   {
+    "label": "Step Into",
+    "id": "debug.stepInto"
+   },
+   {
+    "label": "Step Out",
+    "id": "debug.stepOut"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Toggle Breakpoint",
+    "id": "debug.toggleBreakpoint"
+   },
+   {
+    "label": "Edit Breakpoint…",
+    "id": "debug.editBreakpoint"
+   },
+   {
+    "label": "Add Function Breakpoint…",
+    "id": "debug.addFunctionBreakpoint"
+   },
+   {
+    "label": "Remove All Breakpoints",
+    "id": "debug.removeAllBreakpoints"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Run and Debug View",
+    "id": "view.debug"
+   },
+   {
+    "label": "Debug Console",
+    "id": "debug.console"
+   },
+   {
+    "label": "Open launch.json",
+    "id": "debug.openLaunch"
+   },
+   {
+    "label": "Create Launch Configuration…",
+    "id": "debug.addConfiguration"
+   }
+  ]
+ },
+ {
+  "label": "&Tools",
+  "submenu": [
+   {
+    "label": "Start/Stop Macro Recording",
+    "id": "macro.toggleRecording"
+   },
+   {
+    "label": "Play Macro",
+    "id": "macro.play"
+   },
+   {
+    "label": "Play Macro Multiple Times…",
+    "id": "macro.playMultiple"
+   },
+   {
+    "label": "Play Macro to End of File",
+    "id": "macro.playToEnd"
+   },
+   {
+    "label": "Play Macro on Each Selected Line",
+    "id": "macro.playOnSelection"
+   },
+   {
+    "label": "Save Recorded Macro…",
+    "id": "macro.save"
+   },
+   {
+    "label": "Run Saved Macro…",
+    "id": "macro.runSaved"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Run User Tool…",
+    "id": "tools.run"
+   },
+   {
+    "label": "Configure User Tools",
+    "id": "tools.configure"
+   },
+   {
+    "label": "Run Selection Through Command (Text Filter)…",
+    "id": "tools.filterAdhoc"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "New Terminal",
+    "id": "terminal.new"
+   },
+   {
+    "label": "Open in External Terminal",
+    "id": "terminal.external"
+   },
+   {
+    "separator": true
+   },
+   {
+    "label": "Keyboard Shortcuts",
+    "id": "workbench.keybindings"
+   },
+   {
+    "label": "Document Classes…",
+    "id": "workbench.documentClasses"
+   },
+   {
+    "label": "Edit Snippets",
+    "id": "workbench.snippets"
+   },
+   {
+    "label": "Back Up Settings…",
+    "id": "workbench.backup"
+   },
+   {
+    "label": "Restore Settings…",
+    "id": "workbench.restore"
+   },
+   {
+    "label": "Rebuild Java Index",
+    "id": "java.reindex"
+   }
+  ]
+ },
+ {
+  "label": "&Window",
+  "submenu": [
+   {
+    "label": "Next Document",
+    "id": "workbench.nextTab"
+   },
+   {
+    "label": "Previous Document",
+    "id": "workbench.prevTab"
+   },
+   {
+    "label": "Focus Other Group",
+    "id": "view.focusOther"
+   },
+   {
+    "separator": true
+   },
+   {
+    "role": "minimize"
+   }
+  ]
+ },
+ {
+  "label": "&Help",
+  "submenu": [
+   {
+    "label": "Keyboard Reference",
+    "id": "help.keymap"
+   },
+   {
+    "label": "About TextMason",
+    "id": "help.about"
+   },
+   {
+    "label": "Third-Party Notices",
+    "id": "help.notices"
+   }
+  ]
+ }
+]

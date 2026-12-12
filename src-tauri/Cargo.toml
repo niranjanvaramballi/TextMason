@@ -20,8 +20,18 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"            # open links, reveal a file in the file manager
+tauri-plugin-clipboard-manager = "2" # clipboard:read / clipboard:write
+tauri-plugin-single-instance = "2"   # a second launch hands its files to the running window
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tm-core.workspace = true
+tm-files = { path = "../crates/tm-files" }
+tm-term = { path = "../crates/tm-term" }
+tm-spell = { path = "../crates/tm-spell" }
+tm-trust = { path = "../crates/tm-trust" }
+tm-git = { path = "../crates/tm-git" }
+tm-search = { path = "../crates/tm-search" }
 base64 = "0.22"
+url = "2"

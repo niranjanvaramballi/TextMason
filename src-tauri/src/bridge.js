@@ -25,6 +25,8 @@
   window.textmason = {
     platform: window.__TM_PLATFORM__,
     pathForFile: () => null,
+    // Windows (WebView2) and Android serve custom schemes as http://<scheme>.localhost/
+    previewBase: (token) => (window.__TM_PLATFORM__ === 'win32' ? `http://textmason-preview.localhost/${token}/` : `textmason-preview://${token}/`),
     invoke(channel, ...args) {
       return T.core.invoke('tm_invoke', { channel, args: args.map(enc) }).then(dec, (e) => { throw new Error(typeof e === 'string' ? e : (e && e.message) || String(e)); });
     },

@@ -402,7 +402,7 @@ function registerCoreCommands() {
   R('workbench.switchDocument', 'Switch Document (MRU)…', () => wb.switchDocument(false), 'View');
   R('workbench.switchDocumentBack', 'Switch Document Back', () => wb.switchDocument(true), 'View');
   R('help.keymap', 'Keyboard Reference', () => infoDialog('Keyboard Reference', Object.entries(DEFAULT_KEYMAP).map(([c, k]) => `${k.padEnd(26)} ${registry.get(c.replace(/#\d+$/, ''))?.title || c.replace(/#\d+$/, '')}`).join('\n'), { mono: true }), 'Help');
-  R('help.about', 'About TextMason', () => infoDialog('About TextMason', `TextMason ${state.info.version}\nShape Your Text. Your Way.\nElectron ${state.info.versions.electron} · Chromium ${state.info.versions.chrome} · Node ${state.info.versions.node}\n\nAn original, clean-room editor combining capabilities commonly found in modern code editors and classic Windows text editors.\nEditor component: Monaco Editor (MIT).`), 'Help');
+  R('help.about', 'About TextMason', () => infoDialog('About TextMason', `TextMason ${state.info.version}\nShape Your Text. Your Way.\n${state.info.versions.runtime || `Electron ${state.info.versions.electron} · Chromium ${state.info.versions.chrome} · Node ${state.info.versions.node}`}\n\nAn original, clean-room editor combining capabilities commonly found in modern code editors and classic Windows text editors.\nEditor component: Monaco Editor (MIT).`), 'Help');
   R('help.notices', 'Third-Party Notices', async () => infoDialog('Third-Party Notices', await invoke('app:notices'), { mono: true }), 'Help');
   R('dev.reload', 'Developer: Reload Window', async () => { await wb.flushJournals(); await saveSession(); location.reload(); }, 'Developer');
 }

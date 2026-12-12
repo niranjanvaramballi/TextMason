@@ -1,0 +1,12 @@
+[package]
+name = "tm-spell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Hunspell-compatible checker and suggester (MPL-2.0), loads the stock en_US .aff/.dic
+spellbook = "0.4"

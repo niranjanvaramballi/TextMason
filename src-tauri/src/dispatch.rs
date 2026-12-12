@@ -3,14 +3,24 @@
 use serde_json::Value;
 use tm_core::{Host, Res};
 
-pub async fn call<H: Host>(host: &H, channel: &str, args: &[Value]) -> Res {
+pub async fn call<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) -> Res {
     if let Some(r) = route(host, channel, args).await {
         return r;
     }
     Err(format!("Channel not available: {channel}"))
 }
 
-async fn route<H: Host>(_host: &H, _channel: &str, _args: &[Value]) -> Option<Res> {
+async fn route<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) -> Option<Res> {
     // ---- services (one block per crate, added as each is ported)
+    // ---- tm-term, tm-spell
+    if let Some(r) = tm_term::handle(host, channel, args).await { return Some(r); }
+    if let Some(r) = tm_spell::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-files
+    if let Some(r) = tm_files::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-trust, tm-git
+    if let Some(r) = tm_trust::handle(host, channel, args).await { return Some(r); }
+    if let Some(r) = tm_git::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-search
+    if let Some(r) = tm_search::handle(host, channel, args).await { return Some(r); }
     None
 }
