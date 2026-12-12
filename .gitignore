@@ -5,3 +5,6 @@ reports/
 *.log
 build/msi/files.wxs
 releases/
+target/
+build/web/
+src-tauri/gen/
