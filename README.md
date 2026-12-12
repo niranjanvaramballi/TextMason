@@ -2,7 +2,7 @@
 
 *Shape Your Text. Your Way.*
 
-TextMason is a desktop code and text editor for Windows, macOS and Linux. It pairs the workflow of a modern editor (command palette, split editors, integrated terminal, language intelligence, debugger, full Git) with the power tools of classic Windows text editors (column editing, macros, clip library, encodings, huge files, user tools). Ctrl+Click Java navigation is built in, with no plugins needed.
+TextMason is a desktop code and text editor for Windows, macOS and Linux. It brings together a command palette, split editors, an integrated terminal, language intelligence, a debugger and full Git with power tools such as column editing, macros, a clip library, 28 encodings, huge-file viewing and user tools. Ctrl+Click Java navigation is built in, with no plugins needed.
 
 Built with Electron and the Monaco editor (MIT). The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
 
@@ -91,71 +91,58 @@ Code intelligence and debugging use the standard language servers and debug adap
 
 ## Features
 
-### Editing
-- Monaco editor: syntax highlighting for 80+ languages, multi-cursor, code folding, minimap, bracket matching, IntelliSense-style completion
-- Column (block) editing: Alt+Shift+drag, Block Select Mode, and a Column Editor that inserts text or number sequences (decimal, hex, octal, binary)
-- Macros: record, play, play to end of file, save by name
-- Clip Library with `$SEL$` / `$CARET$` placeholders, clipboard history (`Ctrl+Shift+V`), language snippets with tab stops
-- Text tools: sort (multi-key), remove duplicates, case conversion, trim, join/split lines, encode/decode, and more
-- Spell check for prose and for code comments and strings: suggestions, personal dictionary, works offline
-- Bookmarks, go to line, outline / function list, User Defined Languages
-
-### Files and encodings
-- Detects BOMs, UTF-8, UTF-16 and Windows-1252; reopen or save in 28 encodings; convert CRLF / LF / CR
-- Files that don't decode cleanly open read-only, so a save can't damage bytes you can't see
-- `.editorconfig` support
-- Large File Viewer for files over 32 MB (instant first page, go to line, search) and Hex View for binary files
-- Hot exit: unsaved work, including untitled documents, is kept across restarts; the session (folder, tabs, splits, carets) is restored
-- Safe save with backups; external changes detected and reloaded
-
-### Navigation and search
-- Command palette (`Ctrl+Shift+P`), Quick Open (`Ctrl+P`, with `:line` and `@symbol`)
-- Split editors with live clones and synchronized scrolling
-- Find and replace in the current document, all open documents, or a folder: regex, `\U…\E` case changes, `.gitignore`-aware, globs
-- Java Ctrl+Click navigation with a built-in index (no plugin or language server needed)
-
-### Language intelligence (LSP)
-- Completion, hover, signature help, go to definition, find references (`Shift+F12`), rename symbol (`F2`), diagnostics, formatting, code actions, workspace symbols
-- Works with any Language Server Protocol server; servers from a workspace only run after you trust the folder
-
-### Debugger
-- Debug Adapter Protocol client: launch and attach configurations from `.vscode/launch.json`
-- Breakpoints (click the gutter), conditional and function breakpoints, exception breakpoints
-- Step over / into / out (`F10` / `F11` / `Shift+F11`), continue (`F5`), call stack, variables, watch, debug console
-
-### Terminal
-- Full integrated terminal (xterm.js with a real pseudo-terminal): PowerShell, cmd, bash, zsh and full-screen programs
-- Multiple terminals, resizing, clickable file paths, open in external terminal
-- User tools: run compilers and scripts with argument macros, filter selections through commands, clickable error output
-
-### Git
-- Source Control view: stage, unstage, discard, commit, amend
-- Branches: create, switch, rename, delete, merge, rebase, interactive rebase, cherry-pick, revert, reset
-- Remotes: clone, fetch, pull, pull with rebase, push, force-push with lease, publish, sync, manage remotes
-- Stash, tags, blame annotations, file history, commit graph, compare commits and branches
-- Merge conflict resolution in a three-way merge view; continue, skip or abort merges and rebases
-- **Run Git Command…** for anything else; sign-in prompts handled inside TextMason
-
-### Compare, preview, print
-- Compare a document with its saved version, or any two documents, inline or side by side
-- Folder compare and binary compare
-- Live Markdown preview, HTML preview
-- Print with syntax colors and line numbers
-
-### Extensions
-- Install extensions from `.zip` packages: commands, languages, grammars, snippets, themes
-- Permission prompts before an extension can run programs or use the network
-- Guide and examples: `docs/EXTENSIONS.md`, `docs/examples/extensions/`
-
-### Security and privacy
-- Workspace trust: a new folder's settings, tasks, language servers and debug configurations can't run programs until you trust the folder
-- Sandboxed UI, no telemetry; nothing is downloaded or sent unless you ask
-
-### Customization
-- Dark, light and high-contrast themes; settings UI and JSON settings; customizable keybindings (`docs/KEYMAP.md`)
-- Back up and restore all settings, keybindings, macros, clips, tools, snippets and languages in one file
-
-A full feature-by-feature comparison is in `docs/TextMason-Feature-Support.xlsx`.
+| Area | Feature | Details |
+|---|---|---|
+| **Editing** | Syntax highlighting | 80+ languages, plus your own via User Defined Languages |
+| | Multi-cursor and code folding | Multiple carets, fold regions, minimap, bracket matching |
+| | Column (block) editing | Alt+Shift+drag, Block Select Mode, Column Editor for text and number sequences (decimal, hex, octal, binary) |
+| | Macros | Record, play, play to end of file, save by name |
+| | Clip Library | Named snippets with `$SEL$` / `$CARET$` placeholders; clipboard history (`Ctrl+Shift+V`); snippets with tab stops |
+| | Text tools | Multi-key sort, remove duplicates, case conversion, trim, join/split lines, encode/decode |
+| | Spell check | Prose, code comments and strings; suggestions and personal dictionary; works offline |
+| | Bookmarks and outline | Bookmark lines, outline / function list, go to line |
+| **Files** | Encodings | Detects BOM, UTF-8, UTF-16, Windows-1252; reopen or save in 28 encodings |
+| | Line endings | Convert between CRLF, LF and CR |
+| | Safe opening | Files that don't decode cleanly open read-only, so a save can't damage hidden bytes |
+| | `.editorconfig` | Indentation, line endings, charset, trimming, final newline |
+| | Large files | Viewer for files over 32 MB: instant first page, go to line, search |
+| | Hex View | Binary files open in hex; toggle any file with `Ctrl+K H` |
+| | Hot exit and session restore | Unsaved work (including untitled documents), folder, tabs, splits and carets come back after restart |
+| | Safe save | Backups of previous versions; changes made outside TextMason are detected |
+| **Navigation and search** | Command palette | `Ctrl+Shift+P` runs any command |
+| | Quick Open | `Ctrl+P` finds files; `:line` jumps to a line, `@` to a symbol |
+| | Split editors | Live clones of the same document, synchronized scrolling |
+| | Find and replace | Current document, open documents or a whole folder; regex, case-changing replacements, globs, `.gitignore`-aware |
+| | Java navigation | Ctrl+Click / F12 to declarations using a built-in index, no plugin needed |
+| **Language intelligence** | Code completion and hover | From any Language Server Protocol server |
+| | Go to definition, find references | `F12`, `Shift+F12`, workspace symbols |
+| | Rename symbol | `F2` across files |
+| | Diagnostics, formatting, code actions | Errors and warnings inline, format document, quick fixes |
+| **Debugger** | Launch and attach | Configurations from `.vscode/launch.json`, any Debug Adapter Protocol adapter |
+| | Breakpoints | Gutter click, conditional, hit count, logpoints, function and exception breakpoints |
+| | Stepping | Continue `F5`, step over `F10`, into `F11`, out `Shift+F11` |
+| | Inspection | Call stack, variables, watch expressions, debug console |
+| **Terminal** | Integrated terminal | Real pseudo-terminal: PowerShell, cmd, bash, zsh, full-screen programs |
+| | Multiple terminals | Choose a shell per terminal; clickable file paths; open in external terminal |
+| | User tools | Run compilers and scripts with argument macros; filter selections through commands; clickable error output |
+| **Git** | Changes | Source Control view: stage, unstage, discard, commit, amend |
+| | Branches | Create, switch, rename, delete, merge, rebase, interactive rebase, cherry-pick, revert, reset |
+| | Remotes | Clone, fetch, pull, pull with rebase, push, force-push with lease, publish, sync, manage remotes |
+| | History | Blame annotations, file history, commit graph, compare commits and branches |
+| | Stash and tags | Create, apply, pop, drop stashes; create, push, delete tags |
+| | Conflicts | Three-way merge view; continue, skip or abort merges and rebases |
+| | Any command | **Run Git Command…**; sign-in prompts handled inside TextMason |
+| **Compare and preview** | Document compare | With the saved version or any other document, inline or side by side |
+| | Folder and binary compare | Compare two folders or two binary files |
+| | Preview | Live Markdown preview, HTML preview |
+| | Print | Syntax colors and line numbers |
+| **Extensions** | Install from `.zip` | Commands, languages, grammars, snippets, themes |
+| | Permissions | You approve before an extension can run programs or use the network |
+| **Security and privacy** | Workspace trust | A new folder's settings, language servers and debug configurations can't run programs until you trust it |
+| | Privacy | Sandboxed UI, no telemetry, nothing downloaded or sent unless you ask |
+| **Customization** | Themes | Dark, light, high contrast |
+| | Settings and keybindings | Settings UI, JSON settings, custom shortcuts (`docs/KEYMAP.md`) |
+| | Backup and restore | Settings, keybindings, macros, clips, tools, snippets and languages in one file |
 
 ---
 
