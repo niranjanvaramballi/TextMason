@@ -3,3 +3,4 @@ dist/
 build/protected/
 reports/
 *.log
+build/msi/files.wxs
