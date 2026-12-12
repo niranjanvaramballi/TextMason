@@ -1,5 +1,6 @@
 appId: com.textmason.app
 beforePack: build/require-verified.cjs
+afterPack: build/check-package.cjs   # refuses packages that carry project folders or old installers
 publish: []
 productName: TextMason
 copyright: Copyright © 2026 TextMason contributors
@@ -60,7 +61,7 @@ win:
     - { target: msi, arch: [x64] }
     - { target: zip, arch: [x64] }
   artifactName: "TextMason-${version}-win-${arch}.${ext}"
-  files: ["!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/conpty/*/win10-arm64/**"]  # ---- terminal: Windows x64 binaries only
+  files: ["package.json", "!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/conpty/*/win10-arm64/**"]  # ---- terminal: Windows x64 binaries only
   # Authenticode signing: set CSC_LINK / CSC_KEY_PASSWORD (or Azure Trusted Signing) in CI.
 nsis:
   oneClick: false
@@ -87,7 +88,7 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   artifactName: "TextMason-${version}-mac-${arch}.${ext}"
-  files: ["!node_modules/node-pty/prebuilds/win32-*/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/**"]  # ---- terminal: macOS binaries only
+  files: ["package.json", "!node_modules/node-pty/prebuilds/win32-*/**", "!node_modules/node-pty/build/**", "!node_modules/node-pty/third_party/**"]  # ---- terminal: macOS binaries only
   # Signing + notarization: set CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID in CI.
 dmg:
   title: "TextMason ${version}"
@@ -97,6 +98,8 @@ linux:
   target: [AppImage]
   artifactName: "TextMason-${version}-linux-${arch}.${ext}"
   files:                    # ---- terminal: node-pty has no Linux prebuilds; ship the binary built by npm install
+    # a list of only exclusions makes electron-builder add "**/*" (the whole project); the include prevents that
+    - package.json
     - "!node_modules/node-pty/prebuilds/**"
     - "!node_modules/node-pty/third_party/**"
     - "!node_modules/node-pty/build/{Makefile,binding.Makefile,config.gypi,pty.target.mk}"
