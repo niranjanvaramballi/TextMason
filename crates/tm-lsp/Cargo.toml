@@ -10,7 +10,7 @@ doctest = false
 [[bin]]
 # Scripted language server used by the integration tests (never shipped: it is not a dependency of the app).
 name = "fake-lsp"
-path = "tests/fake_lsp/main.rs"
+path = "tests/support/fake_lsp.rs"
 test = false
 doctest = false
 

@@ -1,4 +1,5 @@
 // Fails when any installer under the given folder is 50 MB or larger (the project's size limit).
+// Linux ships .deb and .rpm, which use the system WebKitGTK; an AppImage must carry WebKitGTK itself (about 80 MB), so none is built.
 import { readdirSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
@@ -8,7 +9,7 @@ const KINDS = new Set(['.exe', '.msi', '.dmg', '.appimage', '.deb', '.rpm']);
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p); else yield p;
+    if (e.isDirectory()) { if (e.name !== 'tools') yield* walk(p); } else yield p; // tools/ holds the bundler's own helpers
   }
 }
 

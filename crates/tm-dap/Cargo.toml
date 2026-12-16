@@ -17,3 +17,8 @@ libc = "0.2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+
+# a scripted debug adapter for the integration tests
+[[bin]]
+name = "fake-dap-adapter"
+path = "src/bin/fake_dap_adapter.rs"

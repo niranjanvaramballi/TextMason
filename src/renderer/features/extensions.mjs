@@ -252,6 +252,8 @@ function showMessage({ severity, message, items }, ext) {
 }
 function modelFor(uri) { return monaco.editor.getModels().find((m) => m.uri.toString() === uri) || null; }
 const REQUESTS = {
+  'clipboard.read': () => invoke('clipboard:read'),
+  'clipboard.write': ({ text }) => invoke('clipboard:write', text),
   'message.show': showMessage,
   quickPick: async ({ items, placeholder }) => { const p = await quickPick(items.map((x, i) => ({ ...x, i })), { placeholder, matchOnDescription: true }); return p ? p.i : null; },
   inputBox: ({ prompt, value, placeholder }) => inputBox({ prompt, value, placeholder: placeholder || prompt }),

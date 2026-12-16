@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 tm-core.workspace = true
 tm-files = { path = "../tm-files" } # settings.json (node.path, extension settings)
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 # manifest patterns and workspace globs (already in the app through tm-search)

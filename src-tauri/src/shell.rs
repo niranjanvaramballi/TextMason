@@ -217,7 +217,9 @@ fn bump_close_seq(app: &tauri::AppHandle) -> u64 {
 pub fn destroy_main(app: &tauri::AppHandle) {
     let app = app.clone();
     tm_term::kill_all();
-    tauri::async_runtime::block_on(tm_git::dispose());
+    tm_lsp::kill_all();
+    tauri::async_runtime::block_on(async { tm_ext::shutdown().await; tm_git::dispose().await; });
+    tm_dap::dispose();
     let _ = app.clone().run_on_main_thread(move || {
         if let Some(w) = app.get_webview_window("main") { let _ = w.destroy(); }
         app.exit(0);

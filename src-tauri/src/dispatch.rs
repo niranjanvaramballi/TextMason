@@ -22,5 +22,11 @@ async fn route<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) -> Opti
     if let Some(r) = tm_git::handle(host, channel, args).await { return Some(r); }
     // ---- tm-search
     if let Some(r) = tm_search::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-dap
+    if let Some(r) = tm_dap::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-lsp
+    if let Some(r) = tm_lsp::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-ext
+    if let Some(r) = tm_ext::handle(host, channel, args).await { return Some(r); }
     None
 }

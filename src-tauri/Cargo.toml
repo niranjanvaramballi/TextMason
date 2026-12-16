@@ -33,5 +33,8 @@ tm-spell = { path = "../crates/tm-spell" }
 tm-trust = { path = "../crates/tm-trust" }
 tm-git = { path = "../crates/tm-git" }
 tm-search = { path = "../crates/tm-search" }
+tm-dap = { path = "../crates/tm-dap" }
+tm-lsp = { path = "../crates/tm-lsp" }
+tm-ext = { path = "../crates/tm-ext" }
 base64 = "0.22"
 url = "2"
