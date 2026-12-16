@@ -5,7 +5,7 @@
   "displayName": "Word Count Plus",
   "description": "Live word count in the status bar, a Count Words command and word completions from the current document.",
   "main": "extension.js",
-  "engines": { "textmason": "^0.1.0" },
+  "engines": { "textmason": ">=0.1.0 <1" },
   "activationEvents": ["onStartup"],
   "permissions": [],
   "contributes": {

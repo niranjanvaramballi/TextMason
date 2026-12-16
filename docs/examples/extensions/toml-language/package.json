@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "displayName": "TOML Language",
   "description": "Syntax colouring, comment toggling and snippets for TOML files. Declarative only: no code runs.",
-  "engines": { "textmason": "^0.1.0" },
+  "engines": { "textmason": ">=0.1.0 <1" },
   "contributes": {
     "languages": [{ "id": "toml", "extensions": [".toml"], "filenames": ["Cargo.lock", "Pipfile"], "aliases": ["TOML"], "configuration": "language-configuration.json" }],
     "grammars": [{ "language": "toml", "format": "monarch", "path": "syntaxes/toml.monarch.json" }],

@@ -27,28 +27,29 @@ Built with Electron and the Monaco editor (MIT). The code is original and clean-
 
 ## Installation files
 
-Version 0.1.0. Download the file for your system from the repository's **Releases** page.
+Version 0.2.0, the first release built on the new Rust engine. Download the file for your system from the repository's **Releases** page.
 
 | File | System | What it is | Size |
 |---|---|---|---|
-| `TextMason-Setup-0.1.0-x64.exe` | Windows 10/11, 64-bit | Standard installer. **Most people should use this.** | 109 MB |
-| `TextMason-0.1.0-x64.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 160 MB |
-| `TextMason-0.1.0-win-x64.zip` | Windows 10/11, 64-bit | Portable: unzip and run, no installation and no admin rights | 147 MB |
-| `TextMason-0.1.0-mac-arm64.zip` | macOS 11+, Apple Silicon (M1–M4) | App in a zip | 119 MB |
-| `TextMason-0.1.0-mac-x64.zip` | macOS 11+, Intel | App in a zip | 125 MB |
-| `TextMason-0.1.0-linux-x86_64.AppImage` | Linux, 64-bit | Single-file app, runs on most distributions | 100 MB |
+| `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 6 MB |
+| `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 7 MB |
+| `TextMason_0.2.0_aarch64.dmg` | macOS 10.15+, Apple Silicon (M1–M4) | Disk image | 7 MB |
+| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 7 MB |
+| `TextMason_0.2.0_amd64.deb` | Debian, Ubuntu, Mint (64-bit) | Package | 8 MB |
+| `TextMason-0.2.0-1.x86_64.rpm` | Fedora, RHEL, openSUSE (64-bit) | Package | 8 MB |
 
-> **Unsigned builds.** Version 0.1.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it. Signed builds will remove the warning.
+TextMason uses the web view already built into your system (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux), which keeps the installers small. On Windows 10 the installer downloads WebView2 if it is missing; Windows 11 already has it.
+
+> **Unsigned builds.** Version 0.2.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it.
 
 ---
 
 ## Installation setup
 
 ### Windows: installer (.exe)
-1. Double-click `TextMason-Setup-0.1.0-x64.exe`.
+1. Double-click `TextMason_0.2.0_x64-setup.exe`.
 2. If **"Windows protected your PC"** appears, click **More info**, then **Run anyway**.
-3. Choose the install folder (or keep the default) and finish the wizard.
-4. Start TextMason from the Start menu or the desktop shortcut.
+3. Finish the wizard, then start TextMason from the Start menu.
 
 To uninstall: **Settings → Apps → Installed apps → TextMason → Uninstall**.
 
@@ -56,32 +57,30 @@ To uninstall: **Settings → Apps → Installed apps → TextMason → Uninstall
 - Interactive: double-click the file and follow the prompts.
 - Silent install (admin Command Prompt):
   ```
-  msiexec /i TextMason-0.1.0-x64.msi /qn
+  msiexec /i TextMason_0.2.0_x64_en-US.msi /qn
   ```
 - Silent uninstall:
   ```
-  msiexec /x TextMason-0.1.0-x64.msi /qn
+  msiexec /x TextMason_0.2.0_x64_en-US.msi /qn
   ```
 
-### Windows: portable (.zip)
-1. Right-click the zip → **Extract All…** and pick a folder, such as `C:\Tools\TextMason`.
-2. Run `TextMason.exe` from that folder. SmartScreen may ask once; click **More info → Run anyway**.
-3. To remove it, delete the folder.
-
-### macOS (.zip)
-1. Download the zip for your Mac (**Apple menu → About This Mac**: "Apple M…" means Apple Silicon, "Intel" means Intel).
-2. Double-click the zip to unpack `TextMason.app`, then drag it into **Applications**.
-3. First launch only: right-click `TextMason.app` → **Open** → **Open**. If macOS still blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**, or run:
+### macOS (.dmg)
+1. Download the disk image for your Mac (**Apple menu → About This Mac**: "Apple M…" means Apple Silicon, "Intel" means Intel).
+2. Open the `.dmg` and drag `TextMason.app` into **Applications**.
+3. First launch: open TextMason once; when macOS blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run:
    ```
    xattr -dr com.apple.quarantine /Applications/TextMason.app
    ```
 
-### Linux (.AppImage)
+### Linux (.deb / .rpm)
 ```bash
-chmod +x TextMason-0.1.0-linux-x86_64.AppImage
-./TextMason-0.1.0-linux-x86_64.AppImage
+sudo apt install ./TextMason_0.2.0_amd64.deb      # Debian, Ubuntu, Mint
+sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm   # Fedora, RHEL
 ```
-If it reports a missing `libfuse.so.2`, install FUSE 2 (Ubuntu/Debian: `sudo apt install libfuse2`; on Ubuntu 24.04 and later the package is `libfuse2t64`).
+The package manager installs WebKitGTK if it is not already there.
+
+### Optional: Node.js for extensions
+Extensions are written in JavaScript and need [Node.js](https://nodejs.org) 22.15 or newer. Everything else in TextMason works without it. If Node.js is installed somewhere unusual, set `node.path` in Settings.
 
 ### Optional: set up Git
 TextMason uses the Git installed on your computer. It looks on PATH and in the standard install folders (Git for Windows, GitHub Desktop, Scoop, Homebrew, the Xcode Command Line Tools), so Git works in TextMason even when it is not on your PATH. **Git: Show Git Version** shows which Git it uses; **Git: Locate Git Executable…** (or the `git.path` setting) picks one by hand.
