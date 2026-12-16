@@ -264,7 +264,7 @@ impl Git {
         full.extend(args);
         let mut cmd = self.base_command(&bin, Path::new(cwd));
         cmd.env("GIT_OPTIONAL_LOCKS", "0").args(&full).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let out = cmd.output().await.map_err(|e| self.not_started(host, &e, Path::new(cwd)))?;
+        let out = output_retrying_busy(&mut cmd).await.map_err(|e| self.not_started(host, &e, Path::new(cwd)))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let first = err.trim().lines().next().unwrap_or("").to_string();
@@ -1150,15 +1150,32 @@ fn stage_no(v: &Value) -> R<u64> {
 /// Starts the command, retrying briefly on ETXTBSY: an executable that was just written (a freshly installed or
 /// generated git wrapper) can still be held open for writing by a child forked at that moment in another thread.
 fn spawn_retrying_busy(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
-    const ETXTBSY: i32 = 26;
     let mut attempt = 0;
     loop {
         match cmd.spawn() {
-            Err(e) if cfg!(unix) && e.raw_os_error() == Some(ETXTBSY) && attempt < 10 => {
+            Err(e) if is_busy(&e) && attempt < 10 => {
                 attempt += 1;
                 std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
             }
             r => return r,
         }
     }
+}
+
+pub(crate) async fn output_retrying_busy(cmd: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+    let mut attempt = 0;
+    loop {
+        match cmd.output().await {
+            Err(e) if is_busy(&e) && attempt < 10 => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * attempt)).await;
+            }
+            r => return r,
+        }
+    }
+}
+
+fn is_busy(e: &std::io::Error) -> bool {
+    const ETXTBSY: i32 = 26;
+    cfg!(unix) && e.raw_os_error() == Some(ETXTBSY)
 }

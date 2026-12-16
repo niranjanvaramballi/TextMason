@@ -158,7 +158,7 @@ pub async fn git_version(bin: &str) -> Result<String, String> {
     cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let out = match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+    let out = match tokio::time::timeout(Duration::from_secs(15), crate::service::output_retrying_busy(&mut cmd)).await {
         Err(_) => return Err(version_failure(bin, "timed out")),
         Ok(Err(e)) => return Err(version_failure(bin, &e.to_string())),
         Ok(Ok(o)) => o,
