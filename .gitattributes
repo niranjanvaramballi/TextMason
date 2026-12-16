@@ -1,0 +1,7 @@
+# Same line endings on every OS, so build scripts that match source text behave identically on Windows.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.xlsx binary
+*.zip binary

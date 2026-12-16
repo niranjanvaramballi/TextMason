@@ -13,8 +13,8 @@ fs.rmSync(path.join('build', 'protected'), { recursive: true, force: true });
 
 /** Remove `// @test-hooks:start … // @test-hooks:end` regions (keeping an optional `// @prod-replacement:` line). */
 export function stripTestHooks(code) {
-  return code.replace(/^[ \t]*\/\/ @test-hooks:start\n([\s\S]*?)^[ \t]*\/\/ @test-hooks:end\n/gm, (m, body) => {
-    const r = body.match(/\/\/ @prod-replacement: (.*)\n/); return r ? r[1] + '\n' : '';
+  return code.replace(/^[ \t]*\/\/ @test-hooks:start\r?\n([\s\S]*?)^[ \t]*\/\/ @test-hooks:end\r?\n/gm, (m, body) => {
+    const r = body.match(/\/\/ @prod-replacement: (.*?)\r?\n/); return r ? r[1] + '\n' : '';
   });
 }
 
