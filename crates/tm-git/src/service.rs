@@ -295,7 +295,7 @@ impl Git {
         cmd.envs(o.env.iter().map(|(k, v)| (k, v))).args(&full).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = cmd.spawn().map_err(|e| self.not_started(host, &e, Path::new(cwd)))?;
+        let mut child = spawn_retrying_busy(&mut cmd).map_err(|e| self.not_started(host, &e, Path::new(cwd)))?;
         self.ops.lock().unwrap_or_else(|e| e.into_inner()).insert(op, cancel.clone());
         let titled = o.title.is_some();
         if let Some(t) = &o.title {
@@ -1144,5 +1144,21 @@ fn stage_no(v: &Value) -> R<u64> {
     match n {
         Some(k) if [0.0, 1.0, 2.0, 3.0].contains(&k) => Ok(k as u64),
         _ => Err(format!("Invalid merge stage: {}", sval(Some(v))).into()),
+    }
+}
+
+/// Starts the command, retrying briefly on ETXTBSY: an executable that was just written (a freshly installed or
+/// generated git wrapper) can still be held open for writing by a child forked at that moment in another thread.
+fn spawn_retrying_busy(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+    const ETXTBSY: i32 = 26;
+    let mut attempt = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if cfg!(unix) && e.raw_os_error() == Some(ETXTBSY) && attempt < 10 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
+            }
+            r => return r,
+        }
     }
 }
