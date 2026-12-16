@@ -129,7 +129,11 @@ async fn kill_takes_down_the_shell_and_everything_it_started() {
     assert!(until(|| r.text("pty:data", id).contains("bg:") && r.text("pty:data", id).matches("bg:").count() >= 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
     let text = r.text("pty:data", id);
-    let bg: u32 = text.lines().filter_map(|l| l.trim().strip_prefix("bg:")).find_map(|n| n.trim().parse().ok()).unwrap();
+    // The echo can share a line with the prompt or job-control output, so take the first `bg:` followed by digits.
+    let bg: u32 = text.split("bg:").skip(1).find_map(|rest| {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    }).unwrap_or_else(|| panic!("no background pid in {text:?}"));
     let ps = String::from_utf8(std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap().stdout).unwrap();
     let fg: Vec<u32> = sys::descendants(pid, &ps).into_iter().filter(|p| *p != bg).collect();
     assert!(!fg.is_empty() && alive(bg));
