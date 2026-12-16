@@ -245,7 +245,8 @@ async fn samples_install_contribute_activate_round_trip_disable_enable_uninstall
     r.ok("ext:docEvent", json!(["docSave", { "uri": uri }])).await;
     until("status 5", || r.notes("status.update").iter().any(|p| p["text"] == "Words: 5")).await;
     assert_eq!(r.ok("ext:executeCommand", json!(["wordCountPlus.count"])).await, 5);
-    assert!(r.events().iter().any(|e| e["type"] == "request" && e["method"] == "message.show" && e["params"]["message"].as_str().unwrap().contains("5 words")));
+    // the message request travels separately from the command's result and may land just after it
+    until("message", || r.events().iter().any(|e| e["type"] == "request" && e["method"] == "message.show" && e["params"]["message"].as_str().is_some_and(|m| m.contains("5 words")))).await;
     until("provider", || r.notes("provider.register").iter().any(|p| p["kind"] == "completion")).await;
     let prov = r.notes("provider.register").into_iter().find(|p| p["kind"] == "completion").unwrap();
     assert_eq!(prov["languages"], json!(["plaintext", "markdown"]));
