@@ -9,12 +9,13 @@ features (completion, hover, formatting) to TextMason.
 There is **no marketplace**. You install an extension from a folder or a `.zip` file you already have.
 Install only extensions you trust (see [Permissions and what is enforced](#permissions-and-what-is-enforced)).
 
-Two complete samples live in [`docs/examples/extensions`](examples/extensions):
+Three complete samples live in [`docs/examples/extensions`](examples/extensions):
 
 | Sample | Shows |
 |---|---|
 | `word-count-plus` | code extension: a command, a status bar item, a completion provider, settings, a context-menu entry and a key |
 | `toml-language` | declarative: a TOML language with a Monarch grammar, comment and bracket rules and snippets |
+| `token-minimizer` | a larger code extension: a bundled library loaded with `require('./core.js')`, five commands, the `clipboard` permission, edits over several selections, a quick pick, a message button that runs `edit.undo`, and a status bar item that follows the active document. It shrinks code, logs and prompts before you paste them into an AI assistant |
 
 ## Installing and managing extensions
 

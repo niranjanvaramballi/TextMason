@@ -1,0 +1,107 @@
+{
+  "name": "token-minimizer",
+  "publisher": "textmason-samples",
+  "version": "1.0.0",
+  "displayName": "Token Minimizer",
+  "description": "Strip comments, whitespace, log noise and filler before code goes to Claude or Copilot. 32 language families; strings are never changed.",
+  "main": "extension.js",
+  "engines": {
+    "textmason": ">=0.2.0 <1"
+  },
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "clipboard"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "tokenMinimizer.copy",
+        "title": "Copy Minimized for AI",
+        "category": "Token Minimizer"
+      },
+      {
+        "id": "tokenMinimizer.copyMarkdown",
+        "title": "Copy Minimized as Markdown",
+        "category": "Token Minimizer"
+      },
+      {
+        "id": "tokenMinimizer.replace",
+        "title": "Minimize in Place",
+        "category": "Token Minimizer"
+      },
+      {
+        "id": "tokenMinimizer.choosePreset",
+        "title": "Choose Preset\u2026",
+        "category": "Token Minimizer"
+      },
+      {
+        "id": "tokenMinimizer.showStats",
+        "title": "Show Token Savings",
+        "category": "Token Minimizer"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "tokenMinimizer.copy",
+          "group": "token-minimizer"
+        },
+        {
+          "command": "tokenMinimizer.copyMarkdown",
+          "group": "token-minimizer"
+        },
+        {
+          "command": "tokenMinimizer.replace",
+          "group": "token-minimizer"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "tokenMinimizer.copy",
+        "key": "Ctrl+Alt+M",
+        "mac": "Cmd+Alt+M"
+      }
+    ],
+    "settings": [
+      {
+        "key": "tokenMinimizer.preset",
+        "type": "string",
+        "default": "code",
+        "description": "code, logs, prompt, json or max."
+      },
+      {
+        "key": "tokenMinimizer.autoPreset",
+        "type": "boolean",
+        "default": true,
+        "description": "Use the Logs preset for .log files and the Prompt preset for .txt files."
+      },
+      {
+        "key": "tokenMinimizer.keepDirectives",
+        "type": "boolean",
+        "default": true,
+        "description": "Keep tool comments such as //go:build, eslint-disable, # noqa, #region and shebangs."
+      },
+      {
+        "key": "tokenMinimizer.includeFileName",
+        "type": "boolean",
+        "default": true,
+        "description": "Put the file name (and line range for a selection) above copied Markdown."
+      },
+      {
+        "key": "tokenMinimizer.statusBar",
+        "type": "boolean",
+        "default": true,
+        "description": "Show estimated tokens before and after in the status bar."
+      },
+      {
+        "key": "tokenMinimizer.maxLiveSizeKB",
+        "type": "number",
+        "default": 512,
+        "description": "Larger documents are not measured live in the status bar."
+      }
+    ]
+  }
+}
