@@ -17,8 +17,9 @@ const out = path.resolve(process.argv[3] || path.join(root, 'reports', 'uat-taur
 const reports = path.dirname(out); const shots = path.join(reports, 'uat-shots');
 fs.mkdirSync(reports, { recursive: true }); fs.rmSync(shots, { recursive: true, force: true }); fs.rmSync(out, { force: true });
 
-// macOS's temp folder is a symlink (/var -> /private/var); the app and Git report real paths, so the run uses the real one.
-const tmp = fs.realpathSync(os.tmpdir());
+// macOS's temp folder is a symlink (/var -> /private/var) and Windows' may be an 8.3 short name; the app and Git report
+// real long paths, so the run uses those.
+const tmp = fs.realpathSync.native(os.tmpdir()); // .native also expands Windows 8.3 names (RUNNER~1)
 const fixture = path.join(tmp, 'textmason-fx');
 execFileSync(process.execPath, [path.join(root, 'scripts', 'make-fixtures.js'), fixture], { stdio: 'inherit' });
 const userData = fs.mkdtempSync(path.join(tmp, 'tm-uat-'));
@@ -27,6 +28,8 @@ const timeoutMin = Number(process.env.TEXTMASON_UAT_TIMEOUT_MIN || 40);
 const env = {
   ...process.env,
   TMPDIR: tmp, TEMP: tmp, TMP: tmp,
+  // Git for Windows converts line endings on checkout by default; the Git steps compare exact bytes.
+  GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false',
   TEXTMASON_UAT: path.resolve(process.env.TEXTMASON_UAT_STEPS || path.join(root, 'test', 'uat', 'uat.mjs')),
   TEXTMASON_UAT_OUT: out,
   TEXTMASON_UAT_DRIVER: path.join(root, 'test', 'uat', 'run-tauri.mjs'),

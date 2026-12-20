@@ -97,7 +97,14 @@ const api = {
   move: async (x, y, mods = []) => { await exec(`window.__uat.mouse('move', ${Math.round(x)}, ${Math.round(y)}, ${JSON.stringify(mods)})`); await sleep(40); },
   click: async (x, y, mods = [], clickCount = 1) => { await exec(`window.__uat.mouse('click', ${Math.round(x)}, ${Math.round(y)}, ${JSON.stringify(mods)}, ${clickCount})`); await sleep(120); },
   screenshot,
-  onFail: (name) => { if (shots && failures++ < 40) screenshot(path.join(shots, `${String(failures).padStart(2, '0')}-${name.replace(/[^\w.-]+/g, '_').slice(0, 80)}.png`)); },
+  onFail: async (name) => {
+    if (shots && failures++ < 40) screenshot(path.join(shots, `${String(failures).padStart(2, '0')}-${name.replace(/[^\w.-]+/g, '_').slice(0, 80)}.png`));
+    // What the screen said, for CI logs (artifacts may not be at hand): terminal tail, active panel, toasts, focus.
+    const seen = await exec(`({ terminal: [...document.querySelectorAll('.xterm-view.active .xterm-rows > div')].map((d) => d.textContent.trimEnd()).filter(Boolean).join(' / ').slice(-900),
+      panel: (document.querySelector('#panel-body .pview.active')?.innerText || '').slice(-500), toasts: [...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ').slice(-400),
+      focus: (document.activeElement?.className || document.activeElement?.tagName || '') + '' })`, 10000).catch((e) => e.message);
+    log(`  [${name}] screen: ${JSON.stringify(seen)}`);
+  },
 };
 
 /** Synthetic input carries no user activation, so WebKit refuses the clipboard write Monaco makes for the Linux primary
@@ -126,6 +133,9 @@ async function main() {
     await exec(`window.__fixture = ${JSON.stringify(process.env.TEXTMASON_FIXTURE || path.join(os.tmpdir(), 'textmason-fx'))}; true`);
     await waitFor('the workbench', `(async () => { const a = await import('/app.mjs'); const { keybindings } = await import('/commands.mjs');
       return a.wb.groups.length > 0 && keybindings.map.size > 0 && typeof monaco === 'object'; })()`, 60000);
+    // The steps compare text with "\n"; new documents on Windows default to CRLF, so the run fixes the setting to LF.
+    // (Files keep their own line endings: the CRLF journey UAT-J2 still saves CRLF.)
+    await exec(`(async () => { const { saveSettings } = await import('/features/settings.mjs'); await saveSettings({ 'files.eol': 'LF' }); return true; })()`);
     const mod = await import(pathToFileURL(path.resolve(steps)).href);
     results = await mod.default(api);
   } catch (e) { results = { fatal: String((e && e.stack) || e) }; }

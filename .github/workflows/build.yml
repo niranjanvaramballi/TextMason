@@ -81,9 +81,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev xdg-utils xvfb imagemagick
       # the suite drives the real TypeScript language server and the debugpy adapter
       - name: Language server and debug adapter
+        shell: bash
         run: |
           npm install -g typescript@5 typescript-language-server
           python -m pip install debugpy
+          # the debugger starts Python through the py launcher on Windows, which may pick a newer Python than setup-python's
+          if command -v py >/dev/null 2>&1; then py -m pip install debugpy; fi
       - run: npm ci
       - run: node scripts/build-web.mjs --no-protect
       - run: cargo test -p textmason --features uat

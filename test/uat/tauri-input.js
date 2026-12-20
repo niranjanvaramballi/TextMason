@@ -41,6 +41,17 @@
   };
   const insert = (el, text) => { if (!document.execCommand('insertText', false, text) && 'value' in el) { const s = el.selectionStart ?? el.value.length; el.setRangeText(text, s, el.selectionEnd ?? s, 'end'); el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })); } };
 
+  // WebView2 refuses execCommand('copy') without a real user gesture. Do what the browser would: fire the copy/cut event
+  // with a DataTransfer for the page to fill (Monaco does), then put the text on the system clipboard.
+  function clipboardFallback(el, kind) {
+    const dt = new DataTransfer();
+    const ev = new ClipboardEvent(kind, { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
+    const handled = !el.dispatchEvent(ev);
+    let text = handled ? dt.getData('text/plain') : String(window.getSelection() || '');
+    if (!handled && 'value' in el) text = el.value.slice(el.selectionStart, el.selectionEnd);
+    if (text) window.textmason.invoke('clipboard:write', text);
+  }
+
   /** One key press: name is a Electron-style key code ('A', 'Enter', 'F12', '`', 'Space'); modifiers 'ctrl' | 'cmd' | 'shift' | 'alt'. */
   function key(name, modList) {
     const m = mods(modList);
@@ -62,8 +73,7 @@
     } else if (down && editable(el) && (m.ctrlKey || m.metaKey) && !m.altKey) {
       const c = info.key.toLowerCase();
       if (c === 'a' && !m.shiftKey) { if (el.select) el.select(); else document.execCommand('selectAll'); }
-      else if (c === 'c' && !m.shiftKey) document.execCommand('copy');
-      else if (c === 'x' && !m.shiftKey) document.execCommand('cut');
+      else if ((c === 'c' || c === 'x') && !m.shiftKey && !document.execCommand(c === 'c' ? 'copy' : 'cut')) clipboardFallback(el, c === 'c' ? 'copy' : 'cut');
       else if (c === 'v' && !m.shiftKey) document.execCommand('paste');
     }
     target().dispatchEvent(keyEvent('keyup', info, m));
