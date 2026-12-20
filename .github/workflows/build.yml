@@ -146,6 +146,31 @@ jobs:
             target/${{ matrix.target }}/release/bundle/**/*.rpm
             target/${{ matrix.target }}/release/bundle/**/*.deb
             target/${{ matrix.target }}/release/bundle/portable/*.zip
+  # Keeps only the newest installers in the repository: releases/<version>/ is replaced on every green build of main,
+  # and older version folders are removed (they stay in git history and on the Releases page).
+  commit-installers:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: installers, merge-multiple: true }
+      - name: Replace releases/ with this version's installers
+        run: |
+          v=$(node -p "require('./package.json').version")
+          git rm -r -q --ignore-unmatch releases
+          rm -rf releases && mkdir -p "releases/$v"
+          find installers -type f -exec cp {} "releases/$v/" \;
+          ls -la "releases/$v"
+          git config user.name "TextMason CI"; git config user.email "ci@textmason.invalid"
+          git add releases
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Installers for $v from ${GITHUB_SHA::7} [skip ci]"
+          git pull --rebase -q origin main
+          git push origin HEAD:main
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: package
