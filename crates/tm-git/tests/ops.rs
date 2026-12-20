@@ -524,7 +524,8 @@ async fn init_raw_command_runner_op_dispatch_tty_guard() {
     t.allow(&dir);
     let out = t.ok("raw", vec![d.clone(), json!(["status", "--short", "--branch"])]).await;
     assert_eq!(out["ok"], true);
-    assert!(out["stdout"].as_str().unwrap().contains("## No commits yet on main"));
+    // the first branch name depends on the machine's init.defaultBranch (main or master)
+    assert!(out["stdout"].as_str().unwrap().contains("## No commits yet on "));
     let bad = t.ok("raw", vec![d.clone(), json!(["log"])]).await;
     assert_eq!(bad["ok"], false);
     assert!(bad["stderr"].as_str().unwrap().contains("does not have any commits"));

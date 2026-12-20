@@ -55,6 +55,7 @@ pub async fn handle<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) ->
     let a = Args(args);
     Some(match channel {
         "search:start" => search_start(host, &a),
+        "search:files" => list_files(host, &a).await,
         "search:cancel" => {
             if let (Some(id), Ok(mut c)) = (a.val(0).as_u64(), search::cancelled().lock()) {
                 c.insert(id);
@@ -78,6 +79,30 @@ pub async fn handle<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) ->
     })
 }
 
+/// Folder names skipped when `files.exclude` is not set.
+const DEFAULT_EXCLUDE: [&str; 7] = [".git", "node_modules", ".svn", ".hg", "__pycache__", ".idea", ".vs"];
+
+/// Every file under a folder for Go to File: the Find in Files walker with the same excludes, .gitignore and hidden-file
+/// settings, without opening any file. Answers `{ files, truncated }`; `max` (argument 2) defaults to 50 000.
+async fn list_files<H: Host>(host: &H, a: &Args<'_>) -> Res {
+    let root = non_empty(a, 0)?.to_string();
+    let max = a.val(1).as_u64().filter(|n| *n > 0).unwrap_or(50_000) as usize;
+    let s = settings(host);
+    let opts = walk::WalkOptions {
+        exclude: s.get("files.exclude").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| DEFAULT_EXCLUDE.map(String::from).to_vec()),
+        use_gitignore: s.get("search.useGitignore") != Some(&json!(false)),
+        include_hidden: s.get("search.includeHidden") != Some(&json!(false)),
+        case_insensitive: host.platform() == "win32",
+        ..Default::default()
+    };
+    let mut files = tokio::task::spawn_blocking(move || walk::Walker::new(std::path::Path::new(&root), opts).map(|w| w.take(max + 1).map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>()))
+        .await
+        .map_err(join_err)??;
+    let truncated = files.len() > max;
+    files.truncate(max);
+    ok(json!({ "files": files, "truncated": truncated }))
+}
+
 fn search_start<H: Host + Clone>(host: &H, a: &Args) -> Res {
     let s = settings(host);
     // the same merge main.mjs did: settings first, the UI's query on top, hidden-files setting last
@@ -87,7 +112,7 @@ fn search_start<H: Host + Clone>(host: &H, a: &Args) -> Res {
             q.insert(key.into(), v.clone());
         }
     }
-    q.entry("exclude").or_insert_with(|| json!([".git", "node_modules", ".svn", ".hg", "__pycache__", ".idea", ".vs"]));
+    q.entry("exclude").or_insert_with(|| json!(DEFAULT_EXCLUDE));
     if let Some(o) = a.val(0).as_object() {
         q.extend(o.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())));
     }

@@ -128,6 +128,8 @@ pub struct Frame {
     code: Vec<(Point<Pixels>, ShapedLine)>,
     numbers: Vec<(Point<Pixels>, ShapedLine)>,
     carets: Vec<gpui::PaintQuad>,
+    /// Debugger marks in the gutter (breakpoints, paused line), painted over the line numbers' background.
+    marks: Vec<gpui::PaintQuad>,
     layout: Option<EditorLayout>,
     viewport: (usize, usize),
 }
@@ -161,7 +163,7 @@ impl Element for EditorElement {
         let ts = window.text_system().clone();
         let char_width = ts.advance(ts.resolve_font(&font), font_size, '0').map(|s| s.width).unwrap_or(px(8.4));
         let viewport = (((bounds.size.height / line_height).floor() as usize).max(1), ((bounds.size.width / char_width) as usize).max(1));
-        let mut frame = Frame { quads: vec![fill(bounds, hex(theme.bg))], code: vec![], numbers: vec![], carets: vec![], layout: None, viewport };
+        let mut frame = Frame { quads: vec![fill(bounds, hex(theme.bg))], code: vec![], numbers: vec![], carets: vec![], marks: vec![], layout: None, viewport };
         let Some(open) = wb.state.doc() else { return frame };
         let doc = &open.doc;
         let model = &doc.model;
@@ -176,6 +178,8 @@ impl Element for EditorElement {
         let spans = doc.syntax.as_ref().map(|s| s.highlight_lines(model.rope(), first..last)).unwrap_or_default();
         let sels = model.selections();
         let primary_line = model.line_col(model.primary().head).0;
+        // ---- debugger hook (ui::debug_view): breakpoint dots and the line where execution is paused
+        let debug_marks = super::debug_view::gutter_marks(&wb.state, first..last);
         let run_for = |len: usize, color: u32| TextRun { len, font: font.clone(), color: hex(color), background_color: None, underline: None, strikethrough: None };
         let mut laid = vec![];
         for (k, line) in (first..last).enumerate() {
@@ -187,7 +191,10 @@ impl Element for EditorElement {
             let line_start = model.pos(line, 0);
             let line_end = line_start + raw.chars().count();
             let x_of = |c: usize| text_left - scroll_left_px + shaped.x_for_index(dl.map[c.min(dl.map.len() - 1)]);
-            if line == primary_line && sels.iter().all(|s| s.is_empty()) {
+            if debug_marks.paused == Some(line) {
+                frame.quads.push(fill(Bounds::new(point(bounds.left(), top), size(bounds.size.width, line_height)), hex(super::debug_view::paused_line_color(&theme))));
+                frame.marks.push(fill(Bounds::new(point(bounds.left(), top), size(px(3.), line_height)), hex(super::debug_view::paused_mark_color())));
+            } else if line == primary_line && sels.iter().all(|s| s.is_empty()) {
                 frame.quads.push(fill(Bounds::new(point(bounds.left(), top), size(bounds.size.width, line_height)), hex(theme.line_highlight)));
             }
             let band = |r: &std::ops::Range<usize>, color: u32, quads: &mut Vec<gpui::PaintQuad>| {
@@ -223,6 +230,11 @@ impl Element for EditorElement {
             frame.numbers.push((point(bounds.left() + char_width, top), n));
             laid.push(LaidLine { line, shaped, map: dl.map });
         }
+        for (line, color) in debug_marks.breakpoints {
+            let top = bounds.top() - offset + line_height * (line - first) as f32;
+            let dot = super::debug_view::breakpoint_dot(bounds.left(), text_left, top, line_height, char_width);
+            frame.marks.push(fill(dot, hex(color)).corner_radii(dot.size.width / 2.0));
+        }
         frame.layout = Some(EditorLayout { bounds, text_left, line_height, char_width, scroll_top: open.scroll_top, scroll_left_px, lines: laid });
         frame
     }
@@ -243,6 +255,9 @@ impl Element for EditorElement {
             }
             for (origin, line) in frame.numbers.drain(..) {
                 let _ = line.paint(origin, px(LINE_HEIGHT), TextAlign::Left, None, window, cx);
+            }
+            for q in frame.marks.drain(..) {
+                window.paint_quad(q);
             }
             for q in frame.carets.drain(..) {
                 window.paint_quad(q);

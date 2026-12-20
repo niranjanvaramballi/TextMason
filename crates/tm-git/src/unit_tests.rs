@@ -336,10 +336,13 @@ fn the_real_machine_resolves_git_with_the_default_helpers() {
 #[test]
 fn the_git_path_setting_is_read_from_the_settings_file_with_comments_and_trailing_commas() {
     let dir = tm_core::testing::temp_dir("git-settings");
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    // a settings.json in the wrong (top-level) place must be ignored
+    std::fs::write(dir.join("settings.json"), "{\"git.path\": \"/wrong\"}").unwrap();
     assert_eq!(read_git_path_setting(&dir), "");
-    std::fs::write(dir.join("settings.json"), "{\n // pick git\n \"git.path\": \"/opt/g//it\", /* x */\n \"a\": [1,],\n}").unwrap();
+    std::fs::write(dir.join("User").join("settings.json"), "{\n // pick git\n \"git.path\": \"/opt/g//it\", /* x */\n \"a\": [1,],\n}").unwrap();
     assert_eq!(read_git_path_setting(&dir), "/opt/g//it");
-    std::fs::write(dir.join("settings.json"), "{ not json").unwrap();
+    std::fs::write(dir.join("User").join("settings.json"), "{ not json").unwrap();
     assert_eq!(read_git_path_setting(&dir), "");
     assert_eq!(strip_json_comments("{\"a\":\"x,}\"}"), "{\"a\":\"x,}\"}");
     assert_eq!(strip_json_comments("1 // c"), "1 \n");

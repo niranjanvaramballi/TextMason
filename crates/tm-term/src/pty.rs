@@ -122,7 +122,7 @@ fn get(id: &Value) -> Option<Arc<Term>> {
 
 /// Settings are read from the settings store on each call, so a changed shell applies to the next terminal.
 pub fn read_settings(dir: &std::path::Path) -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(dir.join("settings.json"))
+    std::fs::read_to_string(dir.join("User").join("settings.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| if let Value::Object(m) = v { Some(m) } else { None })

@@ -4,6 +4,13 @@ pub mod actions;
 pub mod assets;
 pub mod editor_element;
 pub mod workbench;
+// ---- Find in Files, Go to File, Run and Debug views
+pub mod debug_view;
+pub mod search_view;
+// ---- Terminal and Source Control views
+pub mod scm_view;
+pub mod terminal_view;
+pub mod text_input;
 
 use crate::host::NativeHost;
 use crate::services::Services;

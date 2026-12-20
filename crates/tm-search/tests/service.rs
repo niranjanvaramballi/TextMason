@@ -330,3 +330,31 @@ async fn folder_and_binary_comparison() {
     assert_eq!((same["equal"].as_bool(), same["diffs"].as_array().unwrap().len()), (Some(true), 0));
     assert!(call(&h, "fs:compareBinary", json!([a, tmp.join("missing.bin")])).await.is_err());
 }
+
+#[tokio::test]
+async fn files_listing_for_go_to_file_respects_excludes_gitignore_and_the_limit() {
+    let h = host();
+    let root = temp_dir("search-files");
+    w(&root, "src/main.rs", "");
+    w(&root, "src/gen/out.rs", "");
+    w(&root, ".gitignore", "gen/\n*.log\n");
+    w(&root, "a.log", "");
+    w(&root, "node_modules/x/index.js", "");
+    w(&root, ".hidden/h.txt", "");
+    let r = root.to_string_lossy().to_string();
+    let listed = |v: &Value| {
+        let mut names: Vec<String> = v["files"].as_array().unwrap().iter().map(|p| Path::new(p.as_str().unwrap()).strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        names.sort();
+        names
+    };
+    let all = call(&h, "search:files", json!([r])).await.unwrap();
+    assert_eq!(listed(&all), [".gitignore", ".hidden/h.txt", "src/main.rs"]);
+    assert_eq!(all["truncated"], false);
+    let one = call(&h, "search:files", json!([r, 1])).await.unwrap();
+    assert_eq!((one["files"].as_array().unwrap().len(), one["truncated"].as_bool()), (1, Some(true)));
+    std::fs::create_dir_all(h.user_data().join("User")).unwrap();
+    std::fs::write(h.user_data().join("User").join("settings.json"), r#"{"search.includeHidden": false, "files.exclude": ["src"], "search.useGitignore": false}"#).unwrap();
+    assert_eq!(listed(&call(&h, "search:files", json!([r])).await.unwrap()), ["a.log", "node_modules/x/index.js"]);
+    assert_eq!(call(&h, "search:files", json!([""])).await.unwrap_err(), "argument must be a non-empty string");
+    assert_eq!(call(&h, "search:files", json!([root.join("missing").to_string_lossy()])).await.unwrap()["files"], json!([]));
+}

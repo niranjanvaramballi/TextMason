@@ -12,6 +12,10 @@ pub enum Focus {
     Palette,
     Find,
     Replace,
+    // ---- Find in Files, Go to File, Run and Debug fields (keys routed in crate::fields)
+    Search(crate::search::SearchField),
+    QuickOpen,
+    Debug(crate::debug::DebugField),
 }
 
 /// Keyboard commands that act on whichever text field has focus.
@@ -71,6 +75,8 @@ pub enum Outcome {
     Done,
     /// Run the palette command with this index into the command table.
     RunCommand(usize),
+    /// Enter in a Find in Files, Go to File or Run and Debug field (handled by the view; see crate::fields).
+    Act(crate::fields::Act),
 }
 
 pub struct State {
@@ -86,6 +92,11 @@ pub struct State {
     /// Lines that fit in the editor viewport (set by the view after layout); used for paging and auto-scroll.
     pub viewport_lines: usize,
     pub viewport_cols: usize,
+    // ---- side bar views, Find in Files, Go to File, Run and Debug
+    pub side_view: SideView,
+    pub search: crate::search::SearchState,
+    pub quick_open: crate::quick_open::QuickOpen,
+    pub debug: crate::debug::DebugState,
     command_titles: Vec<&'static str>,
     untitled: usize,
     next_id: u64,
@@ -105,6 +116,10 @@ impl State {
             status: None,
             viewport_lines: 30,
             viewport_cols: 100,
+            side_view: SideView::Explorer,
+            search: Default::default(),
+            quick_open: Default::default(),
+            debug: crate::debug::DebugState { breakpoints: crate::debug::Breakpoints { windows: cfg!(windows), ..Default::default() }, ..Default::default() },
             command_titles,
             untitled: 0,
             next_id: 0,
@@ -238,6 +253,7 @@ impl State {
             Focus::Editor => self.edit_doc(cmd),
             Focus::Palette => return self.edit_palette(cmd),
             Focus::Find | Focus::Replace => self.edit_find(cmd),
+            Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => return self.edit_feature_field(cmd),
         }
         Outcome::Done
     }
@@ -351,6 +367,7 @@ impl State {
             Focus::Palette => Some(&self.palette.query),
             Focus::Find => Some(&self.find.query),
             Focus::Replace => Some(&self.find.replacement),
+            Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => self.feature_field(),
             Focus::Editor => None,
         }
     }
@@ -360,6 +377,7 @@ impl State {
             Focus::Palette => Some(&mut self.palette.query),
             Focus::Find => Some(&mut self.find.query),
             Focus::Replace => Some(&mut self.find.replacement),
+            Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => self.feature_field_mut(),
             Focus::Editor => None,
         }
     }
@@ -375,6 +393,7 @@ impl State {
                 self.refresh_matches();
                 self.find_from_caret();
             }
+            Focus::QuickOpen => self.quick_open.refilter(),
             _ => {}
         }
     }
@@ -538,6 +557,16 @@ impl State {
     }
 }
 
+/// What the side bar shows; the activity bar switches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideView {
+    Explorer,
+    Search,
+    Debug,
+    // ---- Source Control (ui::scm_view)
+    Git,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindToggle {
     Case,
@@ -546,7 +575,7 @@ pub enum FindToggle {
 }
 
 /// Single-line text fields share the editor model; commands that make no sense there are ignored.
-fn field_edit(m: &mut EditorModel, cmd: EditCmd) {
+pub(crate) fn field_edit(m: &mut EditorModel, cmd: EditCmd) {
     match cmd {
         EditCmd::Move(motion @ (Motion::Left | Motion::Right | Motion::WordLeft | Motion::WordRight | Motion::LineStart | Motion::LineEnd), ext) => m.move_carets(motion, ext),
         EditCmd::Move(Motion::DocStart | Motion::Up | Motion::PageUp(_), ext) => m.move_carets(Motion::DocStart, ext),

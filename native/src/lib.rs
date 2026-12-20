@@ -9,3 +9,11 @@ pub mod syntax;
 pub mod theme;
 pub mod ui;
 pub mod workspace;
+// ---- Find in Files, Go to File, Run and Debug view-models
+pub mod debug;
+pub mod fields;
+pub mod quick_open;
+pub mod search;
+// ---- Terminal and Source Control view-models
+pub mod scm;
+pub mod terminal;

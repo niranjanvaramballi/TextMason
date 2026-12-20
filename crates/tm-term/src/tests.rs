@@ -44,7 +44,8 @@ fn build(settings: Value, gate: Box<dyn std::any::Any>) -> Rig {
     let host = T(Arc::new(MockHost::new(temp_dir("term-data"))));
     let mut s = json!({"terminal.shell": "/bin/sh"});
     s.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
-    std::fs::write(host.user_data().join("settings.json"), s.to_string()).unwrap();
+    std::fs::create_dir_all(host.user_data().join("User")).unwrap();
+    std::fs::write(host.user_data().join("User").join("settings.json"), s.to_string()).unwrap();
     let mut ctx = Ctx::system();
     ctx.env.insert("PS1".into(), "$ ".into());
     Rig { _gate: gate, host, ctx, cwd: std::fs::canonicalize(temp_dir("term-cwd")).unwrap() }

@@ -90,6 +90,37 @@ commands! {
     ToggleWholeWord, "Find: Toggle Whole Word", ["alt-w"], |w, _win, cx| w.toggle_find_option(FindToggle::Word, cx);
     ToggleRegex, "Find: Toggle Regular Expression", ["alt-r"], |w, _win, cx| w.toggle_find_option(FindToggle::Regex, cx);
     Quit, "File: Exit", ["secondary-q"], |w, win, cx| w.quit(win, cx);
+    // ---- Find in Files, Go to File, Run and Debug (ui::search_view, ui::debug_view)
+    QuickOpen, "Go: Go to File…", ["secondary-p"], |w, win, cx| w.open_quick_open(win, cx);
+    FindInFiles, "Search: Find in Files", ["secondary-shift-f"], |w, win, cx| w.show_search(false, win, cx);
+    ReplaceInFiles, "Search: Replace in Files", ["secondary-shift-h"], |w, win, cx| w.show_search(true, win, cx);
+    ReplaceAllInFiles, "Search: Replace All in Files", [], |w, win, cx| w.search_replace_all(win, cx);
+    CancelSearch, "Search: Cancel Search", [], |w, _win, cx| w.cancel_search(cx);
+    ShowRunAndDebug, "View: Show Run and Debug", ["secondary-shift-d"], |w, _win, cx| w.show_debug(cx);
+    DebugContinue, "Debug: Start / Continue", ["f5"], |w, _win, cx| w.debug_continue(cx);
+    DebugStop, "Debug: Stop", ["shift-f5"], |w, _win, cx| w.debug_stop(cx);
+    DebugRestart, "Debug: Restart", ["secondary-shift-f5"], |w, _win, cx| w.debug_restart(cx);
+    DebugPause, "Debug: Pause", ["f6"], |w, _win, cx| w.debug_pause(cx);
+    DebugStepOver, "Debug: Step Over", ["f10"], |w, _win, cx| w.debug_step("next", cx);
+    DebugStepInto, "Debug: Step Into", ["f11"], |w, _win, cx| w.debug_step("stepIn", cx);
+    DebugStepOut, "Debug: Step Out", ["shift-f11"], |w, _win, cx| w.debug_step("stepOut", cx);
+    ToggleBreakpoint, "Debug: Toggle Breakpoint", ["f9"], |w, _win, cx| w.toggle_breakpoint_at_caret(cx);
+    ToggleDebugConsole, "View: Toggle Debug Console", ["secondary-shift-y"], |w, _win, cx| { w.state.debug.console_open = !w.state.debug.console_open; cx.notify() };
+    // ---- Terminal and Source Control (ui::terminal_view, ui::scm_view)
+    ToggleTerminal, "View: Toggle Terminal", ["ctrl-`"], |w, win, cx| w.toggle_terminal(win, cx);
+    NewTerminal, "Terminal: New Terminal", ["ctrl-shift-`"], |w, win, cx| w.new_terminal(win, cx);
+    KillTerminal, "Terminal: Kill the Active Terminal", [], |w, win, cx| w.kill_terminal(win, cx);
+    ClearTerminal, "Terminal: Clear", [], |w, _win, cx| w.clear_terminal(cx);
+    ShowScm, "View: Show Source Control", ["ctrl-shift-g"], |w, _win, cx| w.show_scm(cx);
+    GitRefresh, "Git: Refresh", [], |w, _win, cx| w.git_refresh(cx);
+    GitCommit, "Git: Commit", [], |w, win, cx| w.git_commit(false, win, cx);
+    GitCommitPush, "Git: Commit & Push", [], |w, win, cx| w.git_commit(true, win, cx);
+    GitPull, "Git: Pull", [], |w, _win, cx| w.git_op("pull", "Pulled.", cx);
+    GitPush, "Git: Push", [], |w, _win, cx| w.git_op("push", "Pushed.", cx);
+    GitFetch, "Git: Fetch", [], |w, _win, cx| w.git_op("fetch", "Fetched.", cx);
+    GitCheckout, "Git: Switch Branch…", [], |w, _win, cx| w.git_switch_branch(cx);
+    GitCreateBranch, "Git: Create Branch…", [], |w, _win, cx| w.git_create_branch(cx);
+    GitLocate, "Git: Locate Git…", [], |w, _win, cx| w.git_locate(cx);
 }
 
 /// Resolve the `mac:` / `pc:` / `word-` shorthands; `None` when the binding is for the other platform.

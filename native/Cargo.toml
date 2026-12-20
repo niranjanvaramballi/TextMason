@@ -4,10 +4,19 @@ version.workspace = true
 description = "TextMason native UI (GPUI): no JavaScript, no CSS, no web view"
 edition.workspace = true
 license.workspace = true
+# the tests add a second binary (native-fake-dap); `cargo run` still starts the app
+default-run = "textmason-native"
 
 [[bin]]
 name = "textmason-native"
 path = "src/main.rs"
+
+# ---- Run and Debug tests: tm-dap's scripted debug adapter, built only for the headless tests (tests/debugger.rs)
+[[bin]]
+name = "native-fake-dap"
+path = "../crates/tm-dap/src/bin/fake_dap_adapter.rs"
+required-features = ["test-support"]
+test = false
 
 [features]
 # Headless UI tests use GPUI's test platform; only `cargo test --features test-support` enables it.
@@ -48,3 +57,10 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 futures = "0.3"
 anyhow = "1"
 
+# ---- terminal + source control (wave 4)
+# VT/ANSI escape-sequence parser (MIT/Apache) for our own terminal emulator model; no rendering or grid code.
+vte = "0.15"
+# Line diff (MIT/Apache) for the Source Control diff view.
+similar = "3"
+# Column width of CJK and emoji characters in the terminal grid (MIT/Apache; already in GPUI's tree).
+unicode-width = "0.2"

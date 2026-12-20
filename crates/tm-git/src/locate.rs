@@ -263,9 +263,9 @@ pub fn strip_json_comments(s: &str) -> String {
     out
 }
 
-/// The `git.path` setting from the settings store file the UI writes (`settings.json` in the user data folder).
+/// The `git.path` setting from the settings store file the UI writes (`User/settings.json` in the user data folder).
 pub fn read_git_path_setting(user_data: &Path) -> String {
-    std::fs::read_to_string(user_data.join("settings.json"))
+    std::fs::read_to_string(user_data.join("User").join("settings.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&strip_json_comments(&t)).ok())
         .and_then(|v| v.get("git.path").and_then(|p| p.as_str().map(String::from)))

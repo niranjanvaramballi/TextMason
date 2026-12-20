@@ -6,7 +6,7 @@ use super::editor_element::{hex, EditorElement, EditorLayout, InputSink, LINE_HE
 use crate::document::{parse_read, parse_write, Document, ReadOutcome, SaveAnswer};
 use crate::editor::{EditorModel, Selection};
 use crate::services::Services;
-use crate::state::{EditCmd, FindToggle, Focus, Outcome, State};
+use crate::state::{EditCmd, FindToggle, Focus, Outcome, SideView, State};
 use crate::theme::Theme;
 use crate::workspace::{parse_list, Row};
 use futures::StreamExt;
@@ -33,6 +33,9 @@ pub struct Workbench {
     marked: Option<Range<usize>>,
     window_title: String,
     _events: Task<()>,
+    // ---- Terminal and Source Control (ui::terminal_view, ui::scm_view)
+    pub terminal: gpui::Entity<super::terminal_view::TerminalView>,
+    pub scm: gpui::Entity<super::scm_view::ScmPanel>,
 }
 
 impl Workbench {
@@ -42,6 +45,7 @@ impl Workbench {
         let mut state = State::new(palette.iter().map(|(t, _, _)| *t).collect());
         let settings = tm_files::settings(services.host());
         state.theme = Theme::by_name(settings["workbench.theme"].as_str().unwrap_or("dark"));
+        super::debug_view::load_debug_store(&services, &mut state);
         let task = cx.spawn(async move |this, cx| {
             let mut events = events;
             while let Some((channel, payload)) = events.next().await {
@@ -50,10 +54,16 @@ impl Workbench {
                 }
             }
         });
+        // ---- Terminal and Source Control: their own views, which hand the keyboard back to this focus handle
+        let focus_handle = cx.focus_handle();
+        let (svc, wf, theme) = (services.clone(), focus_handle.clone(), state.theme);
+        let terminal = cx.new(|cx| super::terminal_view::TerminalView::new(svc, wf, theme, cx));
+        let (svc, wf) = (services.clone(), focus_handle.clone());
+        let scm = cx.new(|cx| super::scm_view::ScmPanel::new(svc, wf, theme, cx));
         Self {
             state,
             services,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             layout: None,
             palette,
             explorer_scroll: UniformListScrollHandle::new(),
@@ -61,10 +71,21 @@ impl Workbench {
             marked: None,
             window_title: String::new(),
             _events: task,
+            terminal,
+            scm,
         }
     }
 
     fn on_service_event(&mut self, channel: &str, payload: &Value, cx: &mut Context<Self>) {
+        // ---- Find in Files and Run and Debug events (ui::search_view, ui::debug_view)
+        match channel {
+            "search:event" => return self.on_search_event(payload, cx),
+            "debug:event" => return self.on_debug_event(payload, cx),
+            // ---- Terminal and Source Control events
+            "pty:data" | "pty:exit" => return self.terminal.update(cx, |t, cx| t.on_event(channel, payload, cx)),
+            "git:progress" | "git:askpass" => return self.scm.update(cx, |s, cx| s.on_event(channel, payload, cx)),
+            _ => {}
+        }
         if channel != "fs:changed" {
             return;
         }
@@ -103,10 +124,15 @@ impl Workbench {
     }
 
     pub fn enter(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Outcome::RunCommand(i) = self.state.edit(if shift { EditCmd::ShiftEnter } else { EditCmd::Enter }) {
-            if let Some((_, _, make)) = self.palette.get(i) {
-                window.dispatch_action(make(), cx);
+        match self.state.edit(if shift { EditCmd::ShiftEnter } else { EditCmd::Enter }) {
+            Outcome::RunCommand(i) => {
+                if let Some((_, _, make)) = self.palette.get(i) {
+                    window.dispatch_action(make(), cx);
+                }
             }
+            // ---- Enter in a Find in Files, Go to File or Run and Debug field
+            Outcome::Act(a) => self.run_act(a, cx),
+            Outcome::Done => {}
         }
         cx.notify();
     }
@@ -168,9 +194,14 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             let listed = svc.call("fs:list", vec![json!(root)]).await;
             let _ = this.update(cx, |this, cx| {
+                // ---- Source Control follows the open folder
+                let folder = listed.is_ok().then(|| root.clone());
                 match listed {
                     Ok(v) => this.state.explorer.set_root(root, parse_list(&v)),
                     Err(e) => this.state.set_status(e, true),
+                }
+                if folder.is_some() {
+                    this.scm.update(cx, |s, cx| s.set_folder(folder, cx));
                 }
                 this.state.sidebar = true;
                 cx.notify();
@@ -198,6 +229,8 @@ impl Workbench {
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        // ---- opening a file closes the Source Control diff view
+        self.scm.update(cx, |s, cx| s.close_diff(cx));
         if let Some(i) = self.state.find_open_path(&path) {
             self.state.activate(i);
             cx.notify();
@@ -221,7 +254,7 @@ impl Workbench {
         .detach();
     }
 
-    fn watch_open_files(&self) {
+    pub(crate) fn watch_open_files(&self) {
         let paths: Vec<Value> = self.state.docs.iter().filter_map(|d| d.doc.path.as_ref()).map(|p| json!(p.to_string_lossy())).collect();
         // fire and forget: the call is already running on the service runtime
         drop(self.services.call("fs:watch", vec![Value::Array(paths)]));
@@ -281,6 +314,8 @@ impl Workbench {
                             this.state.close(i);
                         }
                         this.watch_open_files();
+                        // ---- Source Control refreshes after a save
+                        this.scm.update(cx, |s, cx| s.refresh(cx));
                     }
                     SaveAnswer::ReadOnly => this.state.set_status("The file is read-only; use Save As to write a copy", true),
                     SaveAnswer::Failed(m) => this.state.set_status(format!("Could not save: {m}"), true),
@@ -351,6 +386,13 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Show a side bar view, or hide the side bar when that view is already showing.
+    pub fn switch_side_view(&mut self, view: SideView, cx: &mut Context<Self>) {
+        self.state.sidebar = !(self.state.sidebar && self.state.side_view == view);
+        self.state.side_view = view;
+        cx.notify();
+    }
+
     pub fn toggle_theme(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.theme = self.state.theme.toggled();
         cx.notify();
@@ -401,6 +443,10 @@ impl Workbench {
         window.focus(&self.focus_handle, cx);
         self.state.focus = Focus::Editor;
         self.marked = None;
+        // ---- breakpoints: a click in the gutter toggles one (ui::debug_view)
+        if self.gutter_click(e.position, cx) {
+            return;
+        }
         let Some(pos) = self.pos_at(e.position) else { return };
         let Some(m) = self.state.doc_mut().map(|d| &mut d.doc.model) else { return };
         match e.click_count {
@@ -496,14 +542,47 @@ impl Workbench {
             .bg(hex(t.activity_bg))
             .border_r_1()
             .border_color(hex(t.border))
-            .child(item("act-files", "icons/files.svg", self.state.sidebar).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
-            .child(item("act-search", "icons/search.svg", self.state.find.open).on_click(cx.listener(|this, _, _, cx| this.open_find(false, cx))))
+            // ---- side bar views: a second click on the active view hides the side bar
+            .child(item("act-files", "icons/files.svg", self.state.sidebar && self.state.side_view == SideView::Explorer).on_click(cx.listener(|this, _, _, cx| this.switch_side_view(SideView::Explorer, cx))))
+            .child(item("act-search", "icons/search.svg", self.state.sidebar && self.state.side_view == SideView::Search).on_click(cx.listener(|this, _, w, cx| {
+                if this.state.sidebar && this.state.side_view == SideView::Search {
+                    this.switch_side_view(SideView::Search, cx);
+                } else {
+                    this.show_search(false, w, cx);
+                }
+            })))
+            .child(item("act-debug", "icons/debug.svg", self.state.sidebar && self.state.side_view == SideView::Debug).on_click(cx.listener(|this, _, _, cx| {
+                if this.state.sidebar && this.state.side_view == SideView::Debug {
+                    this.switch_side_view(SideView::Debug, cx);
+                } else {
+                    this.show_debug(cx);
+                }
+            })))
+            // ---- Source Control and the terminal panel
+            .child(item("act-git", "icons/git.svg", self.state.sidebar && self.state.side_view == SideView::Git).on_click(cx.listener(|this, _, _, cx| {
+                if this.state.sidebar && this.state.side_view == SideView::Git {
+                    this.switch_side_view(SideView::Git, cx);
+                } else {
+                    this.show_scm(cx);
+                }
+            })))
+            .child(item("act-terminal", "icons/terminal.svg", self.terminal.read(cx).panel.visible).on_click(cx.listener(|this, _, w, cx| this.toggle_terminal(w, cx))))
             .child(item("act-palette", "icons/command.svg", self.state.palette.open).on_click(cx.listener(|this, _, _, cx| this.open_palette(cx))))
             .child(div().flex_1())
             .child(item("act-theme", "icons/theme.svg", false).on_click(cx.listener(|this, _, w, cx| this.toggle_theme(w, cx))))
     }
 
     fn sidebar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        // ---- other side bar views (ui::search_view, ui::debug_view)
+        let other = match self.state.side_view {
+            SideView::Explorer => None,
+            SideView::Search => Some(self.search_panel(t, cx)),
+            SideView::Debug => Some(self.debug_panel(t, cx)),
+            SideView::Git => Some(self.scm_sidebar(cx)),
+        };
+        if let Some(view) = other {
+            return div().w(px(280.)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
+        }
         let header = div().h(px(32.)).flex_none().flex().items_center().px_3().text_size(px(11.)).text_color(hex(t.muted)).child("EXPLORER");
         let body: gpui::AnyElement = match self.state.explorer.root_name() {
             None => div()
@@ -590,6 +669,8 @@ impl Workbench {
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, w, cx| this.close_tab(i, w, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.activate(i);
+                    // ---- a tab click closes the Source Control diff view
+                    this.scm.update(cx, |s, cx| s.close_diff(cx));
                     cx.notify();
                 }))
         });
@@ -818,7 +899,7 @@ fn home_dir() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-fn button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
+pub(crate) fn button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -842,7 +923,7 @@ fn status_item(text: String) -> Div {
 }
 
 /// A one-line text field drawn from an editor model: text before the caret, the caret (or selection), the rest.
-fn field_view(m: &EditorModel, focused: bool, placeholder: &str, t: &Theme) -> Div {
+pub(crate) fn field_view(m: &EditorModel, focused: bool, placeholder: &str, t: &Theme) -> Div {
     let text: Vec<char> = m.text().chars().collect();
     let s = m.primary();
     let (a, b) = (s.start().min(text.len()), s.end().min(text.len()));
@@ -926,7 +1007,20 @@ impl Render for Workbench {
         if self.state.find.open {
             main = main.child(self.find_bar(&t, cx));
         }
-        main = main.child(self.editor_area(&t, cx));
+        // ---- the Source Control diff view takes the editor's place while it is open (ui::scm_view)
+        main = match self.scm_diff(cx) {
+            Some(diff) => main.child(diff),
+            None => main.child(self.editor_area(&t, cx)),
+        };
+        // ---- Debug Console panel (ui::debug_view)
+        if self.state.debug.console_open {
+            main = main.child(self.debug_console(&t, cx));
+        }
+        // ---- Terminal panel (ui::terminal_view)
+        if let Some(terminal) = self.terminal_panel(cx) {
+            main = main.child(terminal);
+        }
+        let scm_prompt = self.scm_overlay(window, cx);
         let mut body = div().flex_1().min_h_0().flex().child(self.activity_bar(&t, cx));
         if self.state.sidebar {
             body = body.child(self.sidebar(&t, cx));
@@ -946,7 +1040,11 @@ impl Render for Workbench {
             .child(self.title_bar(&t))
             .child(body)
             .child(self.status_bar(&t, cx))
-            .when(self.state.palette.open, |d| d.child(self.palette_overlay(&t, cx)));
+            .when(self.state.palette.open, |d| d.child(self.palette_overlay(&t, cx)))
+            // ---- Go to File (ui::search_view)
+            .when(self.state.quick_open.open, |d| d.child(self.quick_open_overlay(&t, cx)))
+            // ---- Source Control prompts: credentials, branches (ui::scm_view)
+            .when_some(scm_prompt, |d, p| d.child(p));
         actions::register(root, cx)
     }
 }
