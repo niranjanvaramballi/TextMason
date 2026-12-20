@@ -115,7 +115,16 @@ fn launch_json_session_stops_at_a_breakpoint_shows_state_steps_and_exits(cx: &mu
     for needle in ["Starting \"Fake\"…", "program finished", "Process exited with code 0.", "Session \"Fake\" ended."] {
         assert!(lines.iter().any(|l| l == needle), "{needle:?} in {lines:?}");
     }
-    let stored = services.call_blocking("store:get", vec![json!("debug")]).unwrap();
+    // the store is written in the background; wait for the last save to land before checking it
+    let mut stored = json!(null);
+    for _ in 0..500 {
+        cx.run_until_parked();
+        stored = services.call_blocking("store:get", vec![json!("debug")]).unwrap();
+        if stored["watches"] == json!(["x"]) && stored["lastConfig"] == "Fake" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!((stored["lastConfig"].as_str(), stored["watches"].clone()), (Some("Fake"), json!(["x"])));
     assert_eq!(stored["breakpoints"][&key][0]["line"], 3);
     assert_eq!(stored["exceptionFilters"], json!(["uncaught"]), "the adapter's default filters were applied and saved");
