@@ -167,7 +167,9 @@ function completionItem(model, it, defaults, fallback) {
   return {
     label: it.labelDetails ? { label: it.label, detail: it.labelDetails.detail, description: it.labelDetails.description } : it.label,
     kind: K[L.COMPLETION_KINDS[(it.kind || 1) - 1]] ?? K.Text, detail: it.detail, documentation: markdown(it.documentation),
-    insertText: it.textEdit?.newText ?? it.insertText ?? it.label, range: target,
+    // LSP 3.17: an item that uses the list's editRange carries its text in textEditText (TypeScript sends ".toUpperCase"
+    // for a range that starts at the dot), so ignoring it would delete the dot.
+    insertText: it.textEdit?.newText ?? (defaults.editRange ? it.textEditText : undefined) ?? it.insertText ?? it.label, range: target,
     insertTextRules: (it.insertTextFormat ?? defaults.insertTextFormat) === 2 ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
     sortText: it.sortText, filterText: it.filterText, preselect: it.preselect, commitCharacters: it.commitCharacters ?? defaults.commitCharacters,
     additionalTextEdits: it.additionalTextEdits?.map(toEdit), tags: it.deprecated || it.tags?.includes(1) ? [monaco.languages.CompletionItemTag.Deprecated] : undefined,
@@ -257,8 +259,19 @@ function builtinDefaults(lang) {
   const ts = monaco.typescript || monaco.languages.typescript;
   return { typescript: ts?.typescriptDefaults, javascript: ts?.javascriptDefaults, json: monaco.json?.jsonDefaults, css: monaco.css?.cssDefaults, scss: monaco.css?.scssDefaults, less: monaco.css?.lessDefaults, html: monaco.html?.htmlDefaults }[lang];
 }
+// A validation the built-in worker started before the switch can still publish markers afterwards: drop them as they come.
+let builtinMarkerGuard = null;
+function guardBuiltinMarkers() {
+  builtinMarkerGuard ??= monaco.editor.onDidChangeMarkers((uris) => {
+    for (const lang of savedModes.keys()) for (const uri of uris) {
+      if (!monaco.editor.getModelMarkers({ owner: lang, resource: uri }).length) continue;
+      const m = monaco.editor.getModel(uri); if (m) monaco.editor.setModelMarkers(m, lang, []);
+    }
+  });
+}
 function setBuiltin(lang, lspActive) {
   const d = builtinDefaults(lang); if (!d?.setModeConfiguration) return;
+  if (lspActive) guardBuiltinMarkers();
   if (lspActive && !savedModes.has(lang)) { savedModes.set(lang, d.modeConfiguration); d.setModeConfiguration({ ...d.modeConfiguration, ...Object.fromEntries(BUILTIN_FEATURES.filter((k) => k in d.modeConfiguration).map((k) => [k, false])) });
     for (const m of monaco.editor.getModels()) monaco.editor.setModelMarkers(m, lang, []); // the built-in checker leaves its last markers behind
   }

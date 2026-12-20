@@ -140,7 +140,8 @@ export function installPanel() {
   R('terminal.kill', 'Kill Terminal', killTerminal);
   R('terminal.toggle', 'Toggle Terminal', () => {
     if (document.body.classList.contains('no-panel') || activeTab !== 'terminal') showPanel('terminal');
-    else if (terminalFocused()) { document.body.classList.add('no-panel'); wb.activeEditor()?.focus(); } else ensureTerminal();
+    // focus after the key event is done: the terminal still handles the same keydown and would take focus back as it hides
+    else if (terminalFocused()) { document.body.classList.add('no-panel'); wb.activeEditor()?.focus(); setTimeout(() => { if (!document.activeElement?.closest('.monaco-editor')) wb.activeEditor()?.focus(); }); } else ensureTerminal();
   });
   R('terminal.external', 'Open in External Terminal', () => invoke('term:external', state.folder || (wb.activeDoc()?.path ? wb.activeDoc().path.replace(/[\\/][^\\/]*$/, '') : undefined)));
   registry.register('view.results', { title: 'Show Results Panel', category: 'View', run: () => showPanel('results') });
