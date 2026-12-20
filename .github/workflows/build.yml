@@ -24,7 +24,37 @@ jobs:
       - run: npm ci
       - run: node --test test/build-scripts.test.mjs
       - run: npm run build:web
-      - run: cargo test --workspace
+      # the native GPUI app has its own (non-gating) job below with the system libraries it needs
+      - run: cargo test --workspace --exclude textmason-native
+  # Native app (GPUI, no web view), built in parallel with the Tauri app: phase 1 builds and runs its unit and headless
+  # UI tests on all three systems. Not a gate and not packaged until it reaches feature parity with the Tauri app.
+  native:
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # GPUI tracks the newest stable Rust
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: native }
+      - name: Linux system libraries (X11, Wayland, Vulkan loader, fonts)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 libfontconfig-dev libfreetype-dev
+      - run: cargo test -p textmason-native --features test-support
+      - run: cargo build --release -p textmason-native
+      - name: Release binary size
+        shell: bash
+        run: ls -l target/release/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: textmason-native-${{ matrix.os }}
+          path: target/release/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: warn
   # UI acceptance suite (test/uat, ~140 steps) against a test build: cargo feature `uat` plus the unprotected UI, which keep
   # the test hooks. Release builds below enable neither, and the package job checks the shipped binary for the driver.
   uat:

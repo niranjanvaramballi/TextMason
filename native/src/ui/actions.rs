@@ -1,0 +1,192 @@
+//! Every command in one table: the GPUI action, its palette title (empty = not listed), default keys and handler.
+//! Key strings use GPUI syntax plus three shorthands resolved per platform by [`key_for_platform`]:
+//! `mac:` / `pc:` restrict a binding to macOS or to Windows and Linux, and `word-` is Alt on macOS and Ctrl elsewhere.
+use super::workbench::Workbench;
+use crate::editor::Motion;
+use crate::state::{EditCmd, FindToggle};
+use gpui::{Action, App, Context, Div, InteractiveElement, KeyBinding, KeyBindingContextPredicate, Window};
+use std::rc::Rc;
+
+pub const CONTEXT: &str = "Workbench";
+
+macro_rules! commands {
+    ($( $name:ident, $title:expr, [$($key:literal),*], |$wb:ident, $window:ident, $cx:ident| $body:expr; )*) => {
+        gpui::actions!(textmason, [$($name),*]);
+
+        /// (title, keys, action constructor) for every command, in table order.
+        pub fn table() -> Vec<(&'static str, &'static [&'static str], fn() -> Box<dyn Action>)> {
+            vec![$(($title, &[$($key),*], || Box::new($name))),*]
+        }
+
+        pub fn register(el: Div, cx: &mut Context<Workbench>) -> Div {
+            el $( .on_action(cx.listener(|$wb: &mut Workbench, _: &$name, $window: &mut Window, $cx: &mut Context<Workbench>| { $body; })) )*
+        }
+    };
+}
+
+commands! {
+    MoveLeft, "", ["left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Left, false), cx);
+    MoveRight, "", ["right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Right, false), cx);
+    MoveUp, "", ["up"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Up, false), cx);
+    MoveDown, "", ["down"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Down, false), cx);
+    SelectLeft, "", ["shift-left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Left, true), cx);
+    SelectRight, "", ["shift-right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Right, true), cx);
+    SelectUp, "", ["shift-up"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Up, true), cx);
+    SelectDown, "", ["shift-down"], |w, _win, cx| w.edit(EditCmd::Move(Motion::Down, true), cx);
+    MoveWordLeft, "", ["word-left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::WordLeft, false), cx);
+    MoveWordRight, "", ["word-right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::WordRight, false), cx);
+    SelectWordLeft, "", ["word-shift-left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::WordLeft, true), cx);
+    SelectWordRight, "", ["word-shift-right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::WordRight, true), cx);
+    MoveLineStart, "", ["home", "mac:cmd-left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::LineStart, false), cx);
+    MoveLineEnd, "", ["end", "mac:cmd-right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::LineEnd, false), cx);
+    SelectLineStart, "", ["shift-home", "mac:cmd-shift-left"], |w, _win, cx| w.edit(EditCmd::Move(Motion::LineStart, true), cx);
+    SelectLineEnd, "", ["shift-end", "mac:cmd-shift-right"], |w, _win, cx| w.edit(EditCmd::Move(Motion::LineEnd, true), cx);
+    MoveDocStart, "Go: Go to Beginning of File", ["pc:ctrl-home", "mac:cmd-up"], |w, _win, cx| w.edit(EditCmd::Move(Motion::DocStart, false), cx);
+    MoveDocEnd, "Go: Go to End of File", ["pc:ctrl-end", "mac:cmd-down"], |w, _win, cx| w.edit(EditCmd::Move(Motion::DocEnd, false), cx);
+    SelectDocStart, "", ["pc:ctrl-shift-home", "mac:cmd-shift-up"], |w, _win, cx| w.edit(EditCmd::Move(Motion::DocStart, true), cx);
+    SelectDocEnd, "", ["pc:ctrl-shift-end", "mac:cmd-shift-down"], |w, _win, cx| w.edit(EditCmd::Move(Motion::DocEnd, true), cx);
+    PageUp, "", ["pageup"], |w, _win, cx| w.edit(EditCmd::Move(Motion::PageUp(0), false), cx);
+    PageDown, "", ["pagedown"], |w, _win, cx| w.edit(EditCmd::Move(Motion::PageDown(0), false), cx);
+    SelectPageUp, "", ["shift-pageup"], |w, _win, cx| w.edit(EditCmd::Move(Motion::PageUp(0), true), cx);
+    SelectPageDown, "", ["shift-pagedown"], |w, _win, cx| w.edit(EditCmd::Move(Motion::PageDown(0), true), cx);
+    Backspace, "", ["backspace", "shift-backspace"], |w, _win, cx| w.edit(EditCmd::Backspace, cx);
+    Delete, "", ["delete"], |w, _win, cx| w.edit(EditCmd::Delete, cx);
+    DeleteWordLeft, "", ["word-backspace"], |w, _win, cx| w.edit(EditCmd::DeleteWordLeft, cx);
+    DeleteWordRight, "", ["word-delete"], |w, _win, cx| w.edit(EditCmd::DeleteWordRight, cx);
+    Enter, "", ["enter"], |w, win, cx| w.enter(false, win, cx);
+    ShiftEnter, "", ["shift-enter"], |w, win, cx| w.enter(true, win, cx);
+    Tab, "", ["tab"], |w, _win, cx| w.edit(EditCmd::Tab, cx);
+    Outdent, "Edit: Outdent Line", ["shift-tab"], |w, _win, cx| w.edit(EditCmd::Outdent, cx);
+    Escape, "", ["escape"], |w, _win, cx| w.edit(EditCmd::Escape, cx);
+    Undo, "Edit: Undo", ["secondary-z"], |w, _win, cx| w.edit(EditCmd::Undo, cx);
+    Redo, "Edit: Redo", ["secondary-shift-z", "pc:ctrl-y"], |w, _win, cx| w.edit(EditCmd::Redo, cx);
+    Copy, "Edit: Copy", ["secondary-c"], |w, _win, cx| w.copy(cx);
+    Cut, "Edit: Cut", ["secondary-x"], |w, _win, cx| w.cut(cx);
+    Paste, "Edit: Paste", ["secondary-v"], |w, _win, cx| w.paste(cx);
+    SelectAll, "Selection: Select All", ["secondary-a"], |w, _win, cx| w.edit(EditCmd::SelectAll, cx);
+    SelectNextOccurrence, "Selection: Add Next Occurrence", ["secondary-d"], |w, _win, cx| w.edit(EditCmd::SelectNextOccurrence, cx);
+    SelectAllOccurrences, "Selection: Select All Occurrences", ["secondary-shift-l"], |w, _win, cx| w.edit(EditCmd::SelectAllOccurrences, cx);
+    AddCursorAbove, "Selection: Add Cursor Above", ["pc:ctrl-alt-up", "mac:cmd-alt-up"], |w, _win, cx| w.edit(EditCmd::AddCaretAbove, cx);
+    AddCursorBelow, "Selection: Add Cursor Below", ["pc:ctrl-alt-down", "mac:cmd-alt-down"], |w, _win, cx| w.edit(EditCmd::AddCaretBelow, cx);
+    DeleteLine, "Edit: Delete Line", ["secondary-shift-k"], |w, _win, cx| w.edit(EditCmd::DeleteLine, cx);
+    NewFile, "File: New File", ["secondary-n"], |w, _win, cx| w.new_file(cx);
+    OpenFile, "File: Open File…", ["secondary-o"], |w, win, cx| w.open_file_dialog(win, cx);
+    OpenFolder, "File: Open Folder…", ["secondary-k secondary-o"], |w, win, cx| w.open_folder_dialog(win, cx);
+    Save, "File: Save", ["secondary-s"], |w, win, cx| w.save(false, win, cx);
+    SaveAs, "File: Save As…", ["secondary-shift-s"], |w, win, cx| w.save(true, win, cx);
+    ToggleEol, "File: Change Line Ending (LF/CRLF)", [], |w, _win, cx| w.toggle_eol(cx);
+    CloseEditor, "View: Close Editor", ["secondary-w"], |w, win, cx| w.close_active(win, cx);
+    NextEditor, "View: Next Editor", ["ctrl-tab"], |w, _win, cx| w.cycle_tab(true, cx);
+    PreviousEditor, "View: Previous Editor", ["ctrl-shift-tab"], |w, _win, cx| w.cycle_tab(false, cx);
+    CommandPalette, "View: Command Palette", ["secondary-shift-p", "f1"], |w, _win, cx| w.open_palette(cx);
+    ToggleSidebar, "View: Toggle Sidebar", ["secondary-b"], |w, _win, cx| w.toggle_sidebar(cx);
+    ToggleTheme, "Preferences: Toggle Light/Dark Theme", [], |w, win, cx| w.toggle_theme(win, cx);
+    Find, "Find: Find", ["secondary-f"], |w, _win, cx| w.open_find(false, cx);
+    Replace, "Find: Replace", ["pc:ctrl-h", "mac:cmd-alt-f"], |w, _win, cx| w.open_find(true, cx);
+    FindNext, "Find: Find Next", ["f3", "mac:cmd-g"], |w, _win, cx| w.find_step(false, cx);
+    FindPrevious, "Find: Find Previous", ["shift-f3", "mac:cmd-shift-g"], |w, _win, cx| w.find_step(true, cx);
+    ReplaceAll, "Find: Replace All", ["secondary-alt-enter"], |w, _win, cx| w.replace_all(cx);
+    ToggleMatchCase, "Find: Toggle Match Case", ["alt-c"], |w, _win, cx| w.toggle_find_option(FindToggle::Case, cx);
+    ToggleWholeWord, "Find: Toggle Whole Word", ["alt-w"], |w, _win, cx| w.toggle_find_option(FindToggle::Word, cx);
+    ToggleRegex, "Find: Toggle Regular Expression", ["alt-r"], |w, _win, cx| w.toggle_find_option(FindToggle::Regex, cx);
+    Quit, "File: Exit", ["secondary-q"], |w, win, cx| w.quit(win, cx);
+}
+
+/// Resolve the `mac:` / `pc:` / `word-` shorthands; `None` when the binding is for the other platform.
+pub fn key_for_platform(key: &str, mac: bool) -> Option<String> {
+    let k = match (key.strip_prefix("mac:"), key.strip_prefix("pc:")) {
+        (Some(k), _) if mac => k,
+        (Some(_), _) => return None,
+        (_, Some(_)) if mac => return None,
+        (_, Some(k)) => k,
+        _ => key,
+    };
+    let word = if mac { "alt-" } else { "ctrl-" };
+    Some(k.split(' ').map(|stroke| stroke.strip_prefix("word-").map_or_else(|| stroke.to_string(), |rest| format!("{word}{rest}"))).collect::<Vec<_>>().join(" "))
+}
+
+/// A key string as people read it: `secondary-shift-p` is "Ctrl+Shift+P" (or "⌘⇧P" on macOS).
+pub fn pretty_key(key: &str, mac: bool) -> String {
+    let Some(k) = key_for_platform(key, mac) else { return String::new() };
+    k.split(' ')
+        .map(|stroke| {
+            let parts: Vec<String> = stroke
+                .split('-')
+                .map(|p| match (p, mac) {
+                    ("secondary" | "cmd", true) => "⌘".into(),
+                    ("secondary", false) => "Ctrl".into(),
+                    ("ctrl", true) => "⌃".into(),
+                    ("alt", true) => "⌥".into(),
+                    ("shift", true) => "⇧".into(),
+                    (m @ ("ctrl" | "alt" | "shift"), false) => capitalize(m),
+                    (other, _) => if other.chars().count() == 1 { other.to_uppercase() } else { capitalize(other) },
+                })
+                .collect();
+            parts.join(if mac { "" } else { "+" })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
+/// All bindings for this platform (`secondary-` resolves to Cmd or Ctrl through the app).
+pub fn key_bindings(mac: bool, cx: &App) -> Vec<KeyBinding> {
+    let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
+    let mut out = vec![];
+    for (_, keys, make) in table() {
+        for k in keys.iter().filter_map(|k| key_for_platform(k, mac)) {
+            out.extend(KeyBinding::load(&k, make(), context.clone(), false, None, cx).ok());
+        }
+    }
+    out
+}
+
+/// The commands shown in the palette: (title, first key for this platform, constructor).
+pub fn palette(mac: bool) -> Vec<(&'static str, String, fn() -> Box<dyn Action>)> {
+    table().into_iter().filter(|(t, _, _)| !t.is_empty()).map(|(t, keys, make)| (t, keys.iter().map(|k| pretty_key(k, mac)).find(|k| !k.is_empty()).unwrap_or_default(), make)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_shorthands() {
+        assert_eq!(key_for_platform("mac:cmd-g", true).as_deref(), Some("cmd-g"));
+        assert_eq!(key_for_platform("mac:cmd-g", false), None);
+        assert_eq!(key_for_platform("pc:ctrl-h", true), None);
+        assert_eq!(key_for_platform("pc:ctrl-h", false).as_deref(), Some("ctrl-h"));
+        assert_eq!(key_for_platform("word-shift-left", true).as_deref(), Some("alt-shift-left"));
+        assert_eq!(key_for_platform("word-backspace", false).as_deref(), Some("ctrl-backspace"));
+        assert_eq!(key_for_platform("secondary-k secondary-o", false).as_deref(), Some("secondary-k secondary-o"));
+    }
+
+    #[test]
+    fn pretty_keys() {
+        assert_eq!(pretty_key("secondary-shift-p", false), "Ctrl+Shift+P");
+        assert_eq!(pretty_key("secondary-shift-p", true), "⌘⇧P");
+        assert_eq!(pretty_key("secondary-k secondary-o", false), "Ctrl+K Ctrl+O");
+        assert_eq!(pretty_key("alt-c", true), "⌥C");
+        assert_eq!(pretty_key("ctrl-tab", true), "⌃Tab");
+        assert_eq!(pretty_key("f3", false), "F3");
+        assert_eq!(pretty_key("pc:ctrl-h", true), "");
+        assert_eq!(capitalize(""), "");
+    }
+
+    #[test]
+    fn table_is_consistent() {
+        let t = table();
+        assert!(t.len() > 50);
+        let p = palette(false);
+        assert!(p.iter().all(|(title, _, _)| !title.is_empty()));
+        assert!(p.iter().any(|(title, keys, _)| *title == "View: Command Palette" && keys == "Ctrl+Shift+P"));
+        let mut titles: Vec<_> = p.iter().map(|(t, _, _)| *t).collect();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), p.len(), "palette titles are unique");
+    }
+}

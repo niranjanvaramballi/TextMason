@@ -1,0 +1,571 @@
+//! The workbench view-model: open documents, which field has the keyboard, the find bar and the command palette.
+//! GPUI views render it and forward input to it; everything here is plain Rust and unit-tested.
+use crate::document::Document;
+use crate::editor::{EditorModel, FindOptions, Motion};
+use crate::theme::Theme;
+use crate::workspace::{self, Explorer};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Editor,
+    Palette,
+    Find,
+    Replace,
+}
+
+/// Keyboard commands that act on whichever text field has focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCmd {
+    Move(Motion, bool),
+    Backspace,
+    Delete,
+    DeleteWordLeft,
+    DeleteWordRight,
+    Enter,
+    ShiftEnter,
+    Tab,
+    Outdent,
+    Undo,
+    Redo,
+    SelectAll,
+    SelectNextOccurrence,
+    SelectAllOccurrences,
+    AddCaretAbove,
+    AddCaretBelow,
+    DeleteLine,
+    Escape,
+}
+
+pub struct OpenDoc {
+    /// Stable across tab moves and closes, so async work (saving, loading) finds its document again.
+    pub id: u64,
+    pub doc: Document,
+    /// First visible line (fractional while scrolling smoothly) and first visible screen column.
+    pub scroll_top: f32,
+    pub scroll_left: f32,
+}
+
+#[derive(Default)]
+pub struct FindState {
+    pub open: bool,
+    pub replace: bool,
+    pub query: EditorModel,
+    pub replacement: EditorModel,
+    pub opts: FindOptions,
+    pub matches: Vec<Range<usize>>,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct PaletteState {
+    pub open: bool,
+    pub query: EditorModel,
+    pub selected: usize,
+    pub items: Vec<usize>,
+}
+
+/// What the view has to do after a key press that the state cannot finish alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// Run the palette command with this index into the command table.
+    RunCommand(usize),
+}
+
+pub struct State {
+    pub docs: Vec<OpenDoc>,
+    pub active: Option<usize>,
+    pub explorer: Explorer,
+    pub focus: Focus,
+    pub find: FindState,
+    pub palette: PaletteState,
+    pub theme: Theme,
+    pub sidebar: bool,
+    pub status: Option<(String, bool)>,
+    /// Lines that fit in the editor viewport (set by the view after layout); used for paging and auto-scroll.
+    pub viewport_lines: usize,
+    pub viewport_cols: usize,
+    command_titles: Vec<&'static str>,
+    untitled: usize,
+    next_id: u64,
+}
+
+impl State {
+    pub fn new(command_titles: Vec<&'static str>) -> Self {
+        Self {
+            docs: vec![],
+            active: None,
+            explorer: Explorer::default(),
+            focus: Focus::Editor,
+            find: FindState::default(),
+            palette: PaletteState::default(),
+            theme: Theme::dark(),
+            sidebar: true,
+            status: None,
+            viewport_lines: 30,
+            viewport_cols: 100,
+            command_titles,
+            untitled: 0,
+            next_id: 0,
+        }
+    }
+
+    pub fn doc(&self) -> Option<&OpenDoc> {
+        self.active.and_then(|i| self.docs.get(i))
+    }
+    pub fn doc_mut(&mut self) -> Option<&mut OpenDoc> {
+        self.active.and_then(|i| self.docs.get_mut(i))
+    }
+
+    pub fn new_untitled(&mut self) {
+        self.untitled += 1;
+        self.add(Document::untitled(self.untitled));
+    }
+
+    /// Show a document, reusing the tab when that file is already open.
+    pub fn add(&mut self, doc: Document) {
+        if let Some(i) = doc.path.as_ref().and_then(|p| self.docs.iter().position(|d| d.doc.path.as_ref() == Some(p))) {
+            self.active = Some(i);
+        } else {
+            self.next_id += 1;
+            self.docs.push(OpenDoc { id: self.next_id, doc, scroll_top: 0.0, scroll_left: 0.0 });
+            self.active = Some(self.docs.len() - 1);
+        }
+        self.focus = Focus::Editor;
+        self.refresh_matches();
+    }
+
+    pub fn index_of(&self, id: u64) -> Option<usize> {
+        self.docs.iter().position(|d| d.id == id)
+    }
+
+    pub fn find_open_path(&self, path: &std::path::Path) -> Option<usize> {
+        self.docs.iter().position(|d| d.doc.path.as_deref() == Some(path))
+    }
+
+    pub fn activate(&mut self, i: usize) {
+        if i < self.docs.len() {
+            self.active = Some(i);
+            self.focus = Focus::Editor;
+            self.refresh_matches();
+        }
+    }
+
+    pub fn cycle_tab(&mut self, forward: bool) {
+        let n = self.docs.len();
+        if let Some(a) = self.active.filter(|_| n > 0) {
+            self.activate(if forward { (a + 1) % n } else { (a + n - 1) % n });
+        }
+    }
+
+    /// Close a tab without asking (the view asks about unsaved changes first).
+    pub fn close(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        let active = self.active.unwrap_or(0);
+        self.active = workspace::active_after_close(self.docs.len(), active, i);
+        self.docs.remove(i);
+        self.refresh_matches();
+    }
+
+    pub fn set_status(&mut self, text: impl Into<String>, error: bool) {
+        self.status = Some((text.into(), error));
+    }
+
+    // ---- keyboard
+
+    pub fn type_text(&mut self, s: &str) {
+        match self.focus {
+            Focus::Editor => {
+                if let Some(d) = self.doc_mut() {
+                    d.doc.model.type_text(s);
+                    d.doc.sync_syntax();
+                }
+                self.after_doc_edit();
+            }
+            _ => {
+                let single: String = s.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+                if let Some(f) = self.field_mut() {
+                    f.type_text(&single);
+                }
+                self.after_field_edit();
+            }
+        }
+    }
+
+    pub fn paste(&mut self, s: &str) {
+        if self.focus == Focus::Editor {
+            if let Some(d) = self.doc_mut() {
+                d.doc.model.paste(s);
+                d.doc.sync_syntax();
+            }
+            self.after_doc_edit();
+        } else {
+            self.type_text(s);
+        }
+    }
+
+    pub fn copy_text(&self) -> Option<String> {
+        let t = match self.focus {
+            Focus::Editor => self.doc()?.doc.model.copy_text(),
+            _ => self.field()?.copy_text(),
+        };
+        Some(t)
+    }
+
+    pub fn cut(&mut self) -> Option<String> {
+        let t = match self.focus {
+            Focus::Editor => {
+                let d = self.doc_mut()?;
+                let t = d.doc.model.cut();
+                d.doc.sync_syntax();
+                t
+            }
+            _ => self.field_mut()?.cut(),
+        };
+        if self.focus == Focus::Editor {
+            self.after_doc_edit();
+        } else {
+            self.after_field_edit();
+        }
+        Some(t)
+    }
+
+    pub fn edit(&mut self, cmd: EditCmd) -> Outcome {
+        match self.focus {
+            Focus::Editor => self.edit_doc(cmd),
+            Focus::Palette => return self.edit_palette(cmd),
+            Focus::Find | Focus::Replace => self.edit_find(cmd),
+        }
+        Outcome::Done
+    }
+
+    fn edit_doc(&mut self, cmd: EditCmd) {
+        if cmd == EditCmd::Escape {
+            let multi = self.doc().is_some_and(|d| d.doc.model.selections().len() > 1);
+            if multi {
+                if let Some(d) = self.doc_mut() {
+                    d.doc.model.collapse_to_primary();
+                }
+            } else if self.find.open {
+                self.find.open = false;
+                self.find.matches.clear();
+            }
+            self.reveal_caret();
+            return;
+        }
+        let page = self.viewport_lines.saturating_sub(1).max(1);
+        let Some(d) = self.doc_mut() else { return };
+        let m = &mut d.doc.model;
+        match cmd {
+            EditCmd::Move(Motion::PageUp(_), ext) => m.move_carets(Motion::PageUp(page), ext),
+            EditCmd::Move(Motion::PageDown(_), ext) => m.move_carets(Motion::PageDown(page), ext),
+            EditCmd::Move(motion, ext) => m.move_carets(motion, ext),
+            EditCmd::Backspace => m.backspace(),
+            EditCmd::Delete => m.delete_forward(),
+            EditCmd::DeleteWordLeft => m.delete_word_left(),
+            EditCmd::DeleteWordRight => m.delete_word_right(),
+            EditCmd::Enter | EditCmd::ShiftEnter => m.newline(),
+            EditCmd::Tab => m.indent(),
+            EditCmd::Outdent => m.outdent(),
+            EditCmd::Undo => {
+                m.undo();
+            }
+            EditCmd::Redo => {
+                m.redo();
+            }
+            EditCmd::SelectAll => m.select_all(),
+            EditCmd::SelectNextOccurrence => m.select_next_occurrence(),
+            EditCmd::SelectAllOccurrences => m.select_all_occurrences(),
+            EditCmd::AddCaretAbove => m.add_caret_vertical(false),
+            EditCmd::AddCaretBelow => m.add_caret_vertical(true),
+            EditCmd::DeleteLine => m.delete_lines(),
+            EditCmd::Escape => {}
+        }
+        d.doc.sync_syntax();
+        self.after_doc_edit();
+    }
+
+    fn edit_palette(&mut self, cmd: EditCmd) -> Outcome {
+        let n = self.palette.items.len();
+        match cmd {
+            EditCmd::Move(Motion::Up, _) => self.palette.selected = (self.palette.selected + n.max(1) - 1) % n.max(1),
+            EditCmd::Move(Motion::Down, _) => self.palette.selected = (self.palette.selected + 1) % n.max(1),
+            EditCmd::Enter | EditCmd::ShiftEnter => {
+                let chosen = self.palette.items.get(self.palette.selected).copied();
+                self.close_palette();
+                return chosen.map_or(Outcome::Done, Outcome::RunCommand);
+            }
+            EditCmd::Escape => self.close_palette(),
+            other => {
+                field_edit(&mut self.palette.query, other);
+                self.after_field_edit();
+            }
+        }
+        Outcome::Done
+    }
+
+    fn edit_find(&mut self, cmd: EditCmd) {
+        match cmd {
+            EditCmd::Enter if self.focus == Focus::Replace => self.replace_next(),
+            EditCmd::Enter => self.find_step(false),
+            EditCmd::ShiftEnter => self.find_step(true),
+            EditCmd::Escape => {
+                self.find.open = false;
+                self.find.matches.clear();
+                self.focus = Focus::Editor;
+            }
+            EditCmd::Tab | EditCmd::Outdent => {
+                if self.find.replace {
+                    self.focus = if self.focus == Focus::Find { Focus::Replace } else { Focus::Find };
+                }
+            }
+            other => {
+                if let Some(f) = self.field_mut() {
+                    field_edit(f, other);
+                }
+                self.after_field_edit();
+            }
+        }
+    }
+
+    /// The text model that receives typed text: the active document or the focused field.
+    pub fn target(&self) -> Option<&EditorModel> {
+        match self.focus {
+            Focus::Editor => self.doc().map(|d| &d.doc.model),
+            _ => self.field(),
+        }
+    }
+
+    pub fn target_mut(&mut self) -> Option<&mut EditorModel> {
+        match self.focus {
+            Focus::Editor => self.doc_mut().map(|d| &mut d.doc.model),
+            _ => self.field_mut(),
+        }
+    }
+
+    fn field(&self) -> Option<&EditorModel> {
+        match self.focus {
+            Focus::Palette => Some(&self.palette.query),
+            Focus::Find => Some(&self.find.query),
+            Focus::Replace => Some(&self.find.replacement),
+            Focus::Editor => None,
+        }
+    }
+
+    fn field_mut(&mut self) -> Option<&mut EditorModel> {
+        match self.focus {
+            Focus::Palette => Some(&mut self.palette.query),
+            Focus::Find => Some(&mut self.find.query),
+            Focus::Replace => Some(&mut self.find.replacement),
+            Focus::Editor => None,
+        }
+    }
+
+    fn after_field_edit(&mut self) {
+        match self.focus {
+            Focus::Palette => {
+                let q = self.palette.query.text();
+                self.palette.items = workspace::filter(&self.command_titles, &q);
+                self.palette.selected = 0;
+            }
+            Focus::Find => {
+                self.refresh_matches();
+                self.find_from_caret();
+            }
+            _ => {}
+        }
+    }
+
+    fn after_doc_edit(&mut self) {
+        if self.find.open {
+            self.refresh_matches();
+        }
+        self.reveal_caret();
+    }
+
+    // ---- palette
+
+    pub fn open_palette(&mut self) {
+        self.palette.open = true;
+        self.palette.query = EditorModel::default();
+        self.palette.items = (0..self.command_titles.len()).collect();
+        self.palette.selected = 0;
+        self.focus = Focus::Palette;
+    }
+
+    pub fn close_palette(&mut self) {
+        self.palette.open = false;
+        self.focus = Focus::Editor;
+    }
+
+    pub fn command_title(&self, i: usize) -> &'static str {
+        self.command_titles.get(i).copied().unwrap_or("")
+    }
+
+    // ---- find / replace
+
+    /// Open the find bar, seeded with the selected text (single-line selections only).
+    pub fn open_find(&mut self, replace: bool) {
+        let seed = self.doc().map(|d| d.doc.model.slice(d.doc.model.primary().range())).filter(|s| !s.is_empty() && !s.contains('\n'));
+        self.find.open = true;
+        self.find.replace = replace;
+        if let Some(s) = seed {
+            self.find.query = EditorModel::new(&s);
+        }
+        self.find.query.select_all();
+        self.focus = if replace && self.find.query.len_chars() > 0 { Focus::Replace } else { Focus::Find };
+        self.refresh_matches();
+    }
+
+    pub fn toggle_option(&mut self, which: FindToggle) {
+        let o = &mut self.find.opts;
+        match which {
+            FindToggle::Case => o.case_sensitive = !o.case_sensitive,
+            FindToggle::Word => o.whole_word = !o.whole_word,
+            FindToggle::Regex => o.regex = !o.regex,
+        }
+        self.refresh_matches();
+    }
+
+    pub fn refresh_matches(&mut self) {
+        self.find.matches.clear();
+        self.find.error = None;
+        if !self.find.open {
+            return;
+        }
+        let q = self.find.query.text();
+        let opts = self.find.opts;
+        let Some(d) = self.active.and_then(|i| self.docs.get(i)) else { return };
+        match crate::editor::find::find_all(d.doc.model.rope(), &q, opts) {
+            Ok(m) => self.find.matches = m,
+            Err(e) => self.find.error = Some(e),
+        }
+    }
+
+    fn find_from_caret(&mut self) {
+        let Some(d) = self.active.and_then(|i| self.docs.get_mut(i)) else { return };
+        let caret = d.doc.model.primary().start();
+        if let Some(i) = crate::editor::find::next_index(&self.find.matches, caret) {
+            let m = self.find.matches[i].clone();
+            d.doc.model.set_selections(vec![crate::editor::Selection::new(m.start, m.end)], 0);
+            self.reveal_caret();
+        }
+    }
+
+    pub fn find_step(&mut self, backwards: bool) {
+        let (q, opts) = (self.find.query.text(), self.find.opts);
+        let Some(d) = self.doc_mut() else { return };
+        let r = d.doc.model.find_next(&q, opts, backwards);
+        self.report_find(r);
+        self.reveal_caret();
+    }
+
+    pub fn replace_next(&mut self) {
+        let (q, rep, opts) = (self.find.query.text(), self.find.replacement.text(), self.find.opts);
+        let Some(d) = self.doc_mut() else { return };
+        let r = d.doc.model.replace_next(&q, &rep, opts);
+        d.doc.sync_syntax();
+        self.report_find(r);
+        self.after_doc_edit();
+    }
+
+    pub fn replace_all(&mut self) {
+        let (q, rep, opts) = (self.find.query.text(), self.find.replacement.text(), self.find.opts);
+        let Some(d) = self.doc_mut() else { return };
+        let r = d.doc.model.replace_all(&q, &rep, opts);
+        d.doc.sync_syntax();
+        match r {
+            Ok(n) => self.set_status(format!("Replaced {n} occurrence{}", if n == 1 { "" } else { "s" }), false),
+            Err(e) => self.set_status(e, true),
+        }
+        self.after_doc_edit();
+    }
+
+    fn report_find(&mut self, r: Result<Option<(usize, usize)>, String>) {
+        match r {
+            Ok(Some(_)) => self.status = None,
+            Ok(None) => self.set_status("No results", false),
+            Err(e) => self.set_status(e, true),
+        }
+    }
+
+    /// "3 of 12" for the find bar.
+    pub fn match_label(&self) -> String {
+        if let Some(e) = &self.find.error {
+            return e.clone();
+        }
+        if self.find.matches.is_empty() {
+            return if self.find.query.len_chars() == 0 { String::new() } else { "No results".into() };
+        }
+        let sel = self.doc().map(|d| d.doc.model.primary().range());
+        match sel.and_then(|s| self.find.matches.iter().position(|m| *m == s)) {
+            Some(i) => format!("{} of {}", i + 1, self.find.matches.len()),
+            None => format!("{} results", self.find.matches.len()),
+        }
+    }
+
+    // ---- scrolling
+
+    /// Scroll so the primary caret is visible, with a line of margin.
+    pub fn reveal_caret(&mut self) {
+        let (lines, cols) = (self.viewport_lines.max(1) as f32, self.viewport_cols.max(1) as f32);
+        let Some(d) = self.doc_mut() else { return };
+        let head = d.doc.model.primary().head;
+        let (line, _) = d.doc.model.line_col(head);
+        let col = d.doc.model.display_col(head) as f32;
+        let line = line as f32;
+        if line < d.scroll_top {
+            d.scroll_top = line;
+        } else if line + 1.0 > d.scroll_top + lines - 1.0 {
+            d.scroll_top = (line + 2.0 - lines).max(0.0);
+        }
+        if col < d.scroll_left {
+            d.scroll_left = (col - 4.0).max(0.0);
+        } else if col > d.scroll_left + cols - 2.0 {
+            d.scroll_left = col - cols + 8.0;
+        }
+    }
+
+    pub fn scroll_by(&mut self, lines: f32, cols: f32) {
+        let vis = self.viewport_lines as f32;
+        let Some(d) = self.doc_mut() else { return };
+        let max_top = (d.doc.model.line_count() as f32 - vis / 2.0).max(0.0);
+        d.scroll_top = (d.scroll_top + lines).clamp(0.0, max_top);
+        d.scroll_left = (d.scroll_left + cols).max(0.0);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindToggle {
+    Case,
+    Word,
+    Regex,
+}
+
+/// Single-line text fields share the editor model; commands that make no sense there are ignored.
+fn field_edit(m: &mut EditorModel, cmd: EditCmd) {
+    match cmd {
+        EditCmd::Move(motion @ (Motion::Left | Motion::Right | Motion::WordLeft | Motion::WordRight | Motion::LineStart | Motion::LineEnd), ext) => m.move_carets(motion, ext),
+        EditCmd::Move(Motion::DocStart | Motion::Up | Motion::PageUp(_), ext) => m.move_carets(Motion::DocStart, ext),
+        EditCmd::Move(_, ext) => m.move_carets(Motion::DocEnd, ext),
+        EditCmd::Backspace => m.backspace(),
+        EditCmd::Delete => m.delete_forward(),
+        EditCmd::DeleteWordLeft => m.delete_word_left(),
+        EditCmd::DeleteWordRight => m.delete_word_right(),
+        EditCmd::Undo => {
+            m.undo();
+        }
+        EditCmd::Redo => {
+            m.redo();
+        }
+        EditCmd::SelectAll => m.select_all(),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;
