@@ -6,7 +6,8 @@ features (completion, hover, formatting) to TextMason.
 - **Declarative extensions** contain only JSON (languages, grammars, snippets, themes, commands, keys, settings). TextMason reads them itself and **runs no extension code**.
 - **Code extensions** also have a `main` JavaScript file. It runs in the **extension host**, a separate Node.js process (an Electron `utilityProcess`). Extension code never runs in the TextMason window (renderer) or in the main process.
 
-There is **no marketplace**. You install an extension from a folder or a `.zip` file you already have.
+Install extensions from the **Marketplace** tab, from a folder, or from a `.zip` file you already have. The
+marketplace has no server: it is a JSON index in a GitHub repository (see [Marketplace](#marketplace)).
 Install only extensions you trust (see [Permissions and what is enforced](#permissions-and-what-is-enforced)).
 
 Two complete samples live in [`docs/examples/extensions`](examples/extensions):
@@ -22,6 +23,8 @@ Open the **Extensions** view (puzzle icon in the activity bar, or *Extensions: S
 
 | Action | Where |
 |---|---|
+| Browse and install from the marketplace | **Marketplace** tab, or the commands `extensions.marketplace` / `extensions.marketplaceInstall` |
+| Update to a newer marketplace version | *update x.y.z* badge → details → **Update**, or **Update** on the marketplace card |
 | Install from a folder | **Install from Folder…** button, or the command `extensions.installFromFolder` |
 | Install from a `.zip` | **Install from .zip…** button, or the command `extensions.installFromZip` |
 | Details (contributions, permissions, activation state, errors) | click an extension in the list |
@@ -57,9 +60,19 @@ Only *stored* and *deflate* entries are accepted. TextMason refuses the whole ar
 or if the archive (or its expanded content) is larger than 100 MB. ZIP64 archives are not supported.
 Folders that contain symbolic links are refused too.
 
-**Marketplace seam.** `ExtensionService.inspect(source)` and `install(token)` in `src/main/extensions.mjs`
-take any local folder or `.zip`. A future gallery only needs to download a `.zip` to a temporary file and call
-the same two steps, so the permission confirmation and all checks stay the same.
+## Marketplace
+
+The catalog is one `index.json` file (default
+`https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/index.json`, setting
+`extensions.marketplaceUrl`). TextMason caches it for an hour in `<userData>/marketplace-cache.json` and uses
+the cached copy when it is offline. A marketplace install downloads the entry's `.zip` over HTTPS only, checks
+its size and SHA-256 against the index before unpacking it, and then goes through the same staging, zip rules,
+validation and confirmations as **Install from .zip…**. The package must have the same id and version as its
+index entry. Installed extensions with a lower version than the index are marked as having an update.
+
+The index format, how to publish an extension (a pull request to the index repository) and the packaging
+script `scripts/marketplace-entry.mjs` are described in [`marketplace/README.md`](marketplace/README.md).
+The marketplace is part of the Rust (Tauri) build; the older Electron back end does not have these channels.
 
 ## Package layout
 
@@ -309,4 +322,5 @@ applies these flags, the host can be started with `--permission --allow-fs-read=
 2. Install it with **Install from Folder…**. TextMason runs the installed copy, so after changing your source
    install it again (it replaces the previous copy). *Extensions: Reload Extensions* restarts the extension host.
 3. Watch the **Extension Output** panel tab (channel **Extensions**) for activation messages and errors.
-4. Package it as a `.zip` of the folder to share it.
+4. Package it as a `.zip` of the folder to share it, or publish it to the marketplace with
+   `scripts/marketplace-entry.mjs` (see [`marketplace/README.md`](marketplace/README.md)).

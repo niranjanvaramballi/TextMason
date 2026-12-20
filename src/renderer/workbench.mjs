@@ -106,6 +106,7 @@ export function showDocBanners(doc) {
 export async function saveDoc(doc, { saveAs = false } = {}) {
   if (doc.kind !== 'text') return doc.save ? doc.save({ saveAs }) : false;
   if (doc.store) return saveStoreDoc(doc);
+  if (doc.remote) return doc.remote.save(doc, { saveAs }); // ---- remote: a file on an FTP/SFTP server (features/remote.mjs)
   let p = doc.path;
   if (!p || saveAs) {
     p = await invoke('dialog:save', { defaultPath: doc.path || (state.folder ? state.folder + (window.textmason.platform === 'win32' ? '\\' : '/') : '') + doc.displayName });

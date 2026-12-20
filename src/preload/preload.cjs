@@ -36,6 +36,8 @@ EVENTS.add('debug:event');
 // ---- lsp
 for (const c of ['lsp:open', 'lsp:change', 'lsp:save', 'lsp:close', 'lsp:request', 'lsp:cancel', 'lsp:workspaceSymbol', 'lsp:servers', 'lsp:restart', 'lsp:stop', 'lsp:respond', 'lsp:configure', 'lsp:outside']) INVOKE.add(c);
 EVENTS.add('lsp:event');
+// ---- remote: the Electron build has no remote back end, but the terminal view subscribes to remote shell output
+for (const e of ['remote:data', 'remote:exit']) EVENTS.add(e);
 
 contextBridge.exposeInMainWorld('textmason', {
   platform: process.platform,

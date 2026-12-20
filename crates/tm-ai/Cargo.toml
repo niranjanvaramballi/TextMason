@@ -1,0 +1,20 @@
+[package]
+name = "tm-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-files = { path = "../tm-files" } # settings.json (ai.enabled, ai.model, ai.maxTokens)
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Claude API over HTTPS: the same reqwest/rustls(ring) setup as tm-ext, so the app links one HTTP stack
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# API key in the OS credential store (Windows Credential Manager, macOS Keychain, Secret Service); same crate as tm-remote
+keyring = "4"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

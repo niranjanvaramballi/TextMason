@@ -68,5 +68,7 @@ const P = {
   logo: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h5M7 12h7M7 15h4"/><path d="m15 17 5-5"/>',
   tools: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
   debug: '<path d="M7 4v16l8-8z"/><circle cx="18" cy="17" r="3"/><path d="M18 12v2M21.5 14.5l-1.4 1M14.5 14.5l1.4 1"/>', // ---- debug
+  ai: '<path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8z"/>', // ---- ai
+  remote: '<rect x="3" y="4" width="18" height="11" rx="1.5"/><path d="M8 19h8M12 15v4M7 9.5l2 1.5-2 1.5M11 12.5h4"/>', // ---- remote
 };
 export const icon = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ''}</svg>`;

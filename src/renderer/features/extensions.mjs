@@ -17,6 +17,8 @@ const MAX_MIRROR = 5 * 1024 * 1024;
 const STATE_LABEL = { active: 'active', activating: 'activating…', inactive: 'not active', failed: 'failed', crashed: 'crashed', invalid: 'invalid' };
 
 let list = []; let contrib = null; let selected = null;
+let tab = 'installed'; // sidebar tab: 'installed' | 'marketplace'
+let market = null; let marketError = null; let marketQuery = ''; let marketBusy = false; const marketInstalling = new Set();
 let declarative = []; // Monaco disposables for declarative contributions
 const ours = new Set(); // command ids registered from manifests
 const dynamic = new Set(); // command ids registered by running extensions without a manifest entry
@@ -95,6 +97,10 @@ async function installFrom(kind, arg) {
   if (kind === 'zip' && !/\.zip$/i.test(p)) return report(new Error(`${basename(p)} is not a .zip file`));
   let info;
   try { info = await invoke('ext:inspect', p); } catch (e) { return report(cleanError(e)); }
+  return confirmAndInstall(info);
+}
+/** Shows the confirmation for staged package info (from ext:inspect or ext:marketplaceInstall) and installs it. */
+async function confirmAndInstall(info) {
   if (!(await confirmInstall(info))) { invoke('ext:discard', info.token); return null; }
   try { await invoke('ext:install', info.token); toast(`Installed ${info.displayName} ${info.version}`, 'ok'); selected = info.id; return info.id; }
   catch (e) { const err = cleanError(e); if (err.message === 'installation cancelled') { toast('Installation cancelled', 'info'); return null; } return report(err); }
@@ -313,12 +319,83 @@ function renderView(body) {
     const status = !x.enabled ? 'disabled' : x.hasCode ? STATE_LABEL[x.state] : x.state === 'invalid' ? 'invalid' : 'enabled';
     const row = el('div', { class: 'row-item ext-row' + (selected === x.id ? ' selected' : ''), 'data-ext': x.id, title: x.description || x.id, tabindex: '0', onclick: () => { selected = selected === x.id ? null : x.id; refreshView('extensions'); } },
       el('span', { class: 'label' }, x.displayName), el('span', { class: 'desc' }, `${x.version} · ${x.publisher}`),
+      x.update ? el('span', { class: 'badge mkt-update', title: `Version ${x.update} is in the marketplace` }, `update ${x.update}`) : null,
       el('span', { class: `badge ext-state ext-${!x.enabled ? 'disabled' : x.state}` }, status));
     body.append(row);
     if (selected === x.id) body.append(details(x));
   }
   body.append(el('div', { class: 'btn-row' }, el('button', { class: 'btn', onclick: () => registry.run('extensions.installFromFolder') }, 'Install from Folder…'), el('button', { class: 'btn', onclick: () => registry.run('extensions.installFromZip') }, 'Install from .zip…')));
-  body.append(el('div', { class: 'pad muted small' }, 'There is no extension marketplace: install extensions you trust from a folder or a .zip file. See docs/EXTENSIONS.md to write your own.'));
+  body.append(el('div', { class: 'pad muted small' }, 'Install extensions you trust from the Marketplace tab, a folder or a .zip file. See docs/EXTENSIONS.md to write your own.'));
+}
+
+// ------------------------------------------------------------------ marketplace (a JSON index on GitHub, no server)
+const RISKY = new Set(['process.spawn', 'network']);
+async function loadMarket(refresh = false) {
+  if (marketBusy) return; marketBusy = true; marketError = null; refreshView('extensions');
+  try {
+    market = await invoke('ext:marketplace', refresh ? { refresh: true } : {}); list = await invoke('ext:list');
+    for (const w of market.warnings) log(`[marketplace] skipped ${w}`);
+  }
+  catch (e) { marketError = cleanError(e).message; }
+  finally { marketBusy = false; refreshView('extensions'); }
+}
+async function installFromMarket(id) {
+  if (marketInstalling.has(id)) return null;
+  marketInstalling.add(id); refreshView('extensions');
+  try {
+    let info;
+    try { info = await invoke('ext:marketplaceInstall', id); } catch (e) { return report(cleanError(e)); }
+    return await confirmAndInstall(info);
+  } finally { marketInstalling.delete(id); if (market) await loadMarket(); }
+}
+function matchesQuery(e, q) {
+  if (!q) return true;
+  const hay = `${e.name} ${e.id} ${e.publisher} ${e.description}`.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+function marketCard(e) {
+  const busy = marketInstalling.has(e.id);
+  const action = !e.compatible
+    ? el('span', { class: 'muted small', title: `Requires TextMason ${e.engine}` }, `Needs TextMason ${e.engine}`)
+    : e.update ? el('button', { class: 'btn small primary', disabled: busy, onclick: () => installFromMarket(e.id) }, busy ? 'Updating…' : `Update to ${e.version}`)
+    : e.installed ? el('span', { class: 'badge mkt-installed' }, 'Installed')
+    : el('button', { class: 'btn small primary', disabled: busy, onclick: () => installFromMarket(e.id) }, busy ? 'Installing…' : 'Install');
+  const perms = e.permissions.length
+    ? el('div', { class: 'mkt-perms' }, e.permissions.map((p) => el('span', { class: 'badge' + (RISKY.has(p.id) ? ' risky' : ''), title: p.description || p.id }, p.id)))
+    : el('div', { class: 'muted small' }, 'No special permissions');
+  return el('div', { class: 'mkt-card', 'data-mkt': e.id },
+    el('div', { class: 'mkt-head' }, el('b', { class: 'mkt-name' }, e.name), el('span', { class: 'muted small' }, ` ${e.version}`), el('span', { class: 'spacer' }), action),
+    el('div', { class: 'muted small' }, `${e.publisher}${e.installed ? ` · installed ${e.installed}` : ''}`),
+    e.description ? el('div', { class: 'mkt-desc' }, e.description) : null,
+    perms,
+    el('div', { class: 'small' }, el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); invoke('shell:openExternal', e.homepage).catch(() => toast(e.homepage, 'info')); } }, 'Homepage')));
+}
+function renderMarketCards(box) {
+  box.innerHTML = '';
+  const shown = (market?.extensions || []).filter((e) => matchesQuery(e, marketQuery));
+  if (!shown.length) box.append(el('div', { class: 'pad muted' }, marketQuery ? 'No extension matches the search.' : 'The marketplace lists no extensions yet.'));
+  for (const e of shown) box.append(marketCard(e));
+}
+function renderMarket(body) {
+  const cards = el('div', { class: 'mkt-cards' });
+  body.append(el('div', { class: 'mkt-bar' },
+    el('input', { class: 'input', type: 'search', placeholder: 'Search the marketplace', 'aria-label': 'Search the marketplace', value: marketQuery,
+      oninput: (ev) => { marketQuery = ev.target.value; renderMarketCards(cards); } }),
+    el('button', { class: 'btn small', title: 'Fetch the index again', disabled: marketBusy, onclick: () => loadMarket(true) }, 'Refresh')));
+  if (marketBusy && !market) { body.append(el('div', { class: 'pad muted' }, 'Loading the marketplace…')); return; }
+  if (marketError) body.append(el('div', { class: 'pad small mkt-error' }, marketError));
+  if (!market) return;
+  const when = market.fetchedAt ? new Date(market.fetchedAt).toLocaleString() : '';
+  if (market.offline) body.append(el('div', { class: 'pad small mkt-error' }, `Offline: showing the list from ${when}. ${market.error || ''}`));
+  body.append(cards); renderMarketCards(cards);
+  body.append(el('div', { class: 'pad muted small', title: market.url }, `Index: ${market.url}${when && !market.offline ? ` · updated ${when}` : ''}. Change it with the setting extensions.marketplaceUrl.`));
+}
+function renderTabs(body) {
+  const t = (id, label) => el('button', { class: 'mkt-tab' + (tab === id ? ' active' : ''), role: 'tab', 'aria-selected': String(tab === id),
+    onclick: () => { tab = id; if (id === 'marketplace' && !market && !marketBusy) loadMarket(); else refreshView('extensions'); } }, label);
+  const updates = list.filter((x) => x.update).length;
+  body.append(el('div', { class: 'mkt-tabs', role: 'tablist' }, t('installed', updates ? `Installed (${updates} update${updates > 1 ? 's' : ''})` : 'Installed'), t('marketplace', 'Marketplace')));
+  if (tab === 'marketplace') renderMarket(body); else renderView(body);
 }
 function details(x) {
   const c = x.contributes; const lines = [];
@@ -340,6 +417,7 @@ function details(x) {
     x.description ? el('div', { class: 'muted' }, x.description) : null,
     ...lines.map(([k, v]) => el('div', {}, el('b', {}, k + ': '), v)),
     el('div', { class: 'btn-row' },
+      x.update ? el('button', { class: 'btn small primary', onclick: (e) => { e.stopPropagation(); installFromMarket(x.id); } }, `Update to ${x.update}`) : null,
       x.state === 'invalid' ? null : el('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); registry.run(x.enabled ? 'extensions.disable' : 'extensions.enable', x.id); } }, x.enabled ? 'Disable' : 'Enable'),
       el('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); registry.run('extensions.uninstall', x.id); } }, 'Uninstall'),
       el('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); showOutput('Extensions'); } }, 'Output')));
@@ -353,7 +431,7 @@ function installActivityButton() {
 // ------------------------------------------------------------------ install
 export function installExtensions() {
   installOutputTab(); installActivityButton();
-  registerView('extensions', 'Extensions', renderView, () => [
+  registerView('extensions', 'Extensions', renderTabs, () => [
     { icon: 'folder', title: 'Install from Folder…', run: () => registry.run('extensions.installFromFolder') },
     { icon: 'plus', title: 'Install from .zip…', run: () => registry.run('extensions.installFromZip') },
     { icon: 'refresh', title: 'Reload Extensions', run: () => registry.run('extensions.reload') },
@@ -365,6 +443,16 @@ export function installExtensions() {
   R('extensions.uninstall', 'Uninstall Extension…', (arg) => manage((id) => invoke('ext:uninstall', id).then(() => { if (selected === id) selected = null; toast(`Uninstalled ${id}`, 'ok'); }), arg, () => true, 'Uninstall which extension?'));
   R('extensions.enable', 'Enable Extension…', (arg) => manage((id) => invoke('ext:setEnabled', id, true), arg, (x) => !x.enabled && x.state !== 'invalid', 'Enable which extension?'));
   R('extensions.disable', 'Disable Extension…', (arg) => manage((id) => invoke('ext:setEnabled', id, false), arg, (x) => x.enabled, 'Disable which extension?'));
+  R('extensions.marketplace', 'Browse Marketplace', () => { tab = 'marketplace'; return import('../app.mjs').then((a) => a.revealView('extensions')).then(() => loadMarket()); });
+  R('extensions.marketplaceInstall', 'Install from Marketplace…', async (arg) => {
+    let id = typeof arg === 'string' ? arg : arg?.id;
+    if (!id) {
+      try { market = await invoke('ext:marketplace', {}); } catch (e) { return report(cleanError(e)); }
+      const p = await quickPick(market.extensions.filter((e) => e.compatible && (!e.installed || e.update)).map((e) => ({ label: e.name, description: `${e.id} ${e.version}`, detail: e.description, id: e.id })), { placeholder: 'Install which extension?', matchOnDescription: true });
+      id = p?.id; if (!id) return null;
+    }
+    return installFromMarket(id);
+  });
   R('extensions.reload', 'Reload Extensions', () => invoke('ext:reload').catch((e) => report(cleanError(e))));
   R('extensions.showOutput', 'Show Extension Output', () => showOutput('Extensions'));
   R('extensions.colorTheme', 'Color Theme from Extension…', async () => {

@@ -1,5 +1,5 @@
-# Builds TextMason (Tauri) on Windows, macOS and Linux, enforces the 50 MB installer limit, and on a version tag
-# attaches the installers to a GitHub Release. Signing runs only when the signing secrets exist; without them the
+# Builds TextMason (Tauri) on Windows, macOS and Linux, runs the UI acceptance suite on real Windows, macOS and Linux
+# machines, enforces the 50 MB installer limit, and on a version tag attaches the installers to a GitHub Release. Signing runs only when the signing secrets exist; without them the
 # installers are built unsigned (the README explains the first-run prompts).
 name: build
 on:
@@ -22,8 +22,69 @@ jobs:
         with: { node-version: 22 }
       # the app crate embeds the built UI at compile time, so it must exist before cargo builds it
       - run: npm ci
+      - run: node --test test/build-scripts.test.mjs
       - run: npm run build:web
       - run: cargo test --workspace
+  # UI acceptance suite (test/uat, ~140 steps) against a test build: cargo feature `uat` plus the unprotected UI, which keep
+  # the test hooks. Release builds below enable neither, and the package job checks the shipped binary for the driver.
+  uat:
+    needs: test
+    timeout-minutes: 60
+    # not yet a gate: the suite is still being ported to the Rust app; results are uploaded either way
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: uat }
+      - name: Linux system libraries and a virtual display
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev xdg-utils xvfb imagemagick
+      # the suite drives the real TypeScript language server and the debugpy adapter
+      - name: Language server and debug adapter
+        run: |
+          npm install -g typescript@5 typescript-language-server
+          python -m pip install debugpy
+      - run: npm ci
+      - run: node scripts/build-web.mjs --no-protect
+      - run: cargo test -p textmason --features uat
+      # optimised like the shipped app: a debug build's large async frames overflow the 2 MB worker stacks in long Git flows
+      - run: cargo build --release -p textmason --features uat,tauri/custom-protocol
+      - name: The test build contains the driver (proves the release check below can see it)
+        shell: bash
+        run: node scripts/no-test-hooks.mjs target/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }} --expect-hooks
+      - name: Run the UAT suite
+        shell: bash
+        run: |
+          git config --global user.name "TextMason CI"; git config --global user.email "ci@textmason.invalid"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1400x900x24" node test/uat/launch-tauri.mjs target/release/textmason
+          else
+            node test/uat/launch-tauri.mjs target/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }}
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uat-results-${{ matrix.os }}
+          path: |
+            reports/uat-tauri.json
+            reports/uat-progress.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: uat-screenshots-${{ matrix.os }}
+          path: reports/uat-shots
+          if-no-files-found: ignore
   package:
     needs: test
     strategy:
@@ -62,6 +123,16 @@ jobs:
             if [ -n "${!v}" ]; then { echo "$v<<__END__"; echo "${!v}"; echo "__END__"; } >> "$GITHUB_ENV"; fi
           done
       - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: The release executable contains no test driver
+        shell: bash
+        run: node scripts/no-test-hooks.mjs target/${{ matrix.target }}/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }}
+      # Portable Windows version: textmason.exe + `portable` marker (settings in a data folder beside it) + README.txt
+      - name: Portable zip
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          node scripts/portable-zip.mjs target/${{ matrix.target }}/release/textmason.exe target/${{ matrix.target }}/release/bundle/portable/TextMason_${v}_x64-portable.zip
       - name: Every installer under 50 MB
         shell: bash
         run: node scripts/size-check.mjs target/${{ matrix.target }}/release/bundle
@@ -74,6 +145,7 @@ jobs:
             target/${{ matrix.target }}/release/bundle/**/*.dmg
             target/${{ matrix.target }}/release/bundle/**/*.rpm
             target/${{ matrix.target }}/release/bundle/**/*.deb
+            target/${{ matrix.target }}/release/bundle/portable/*.zip
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: package

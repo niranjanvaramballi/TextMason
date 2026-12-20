@@ -27,6 +27,8 @@ import { installSpellcheck } from './features/spellcheck.mjs'; // ---- spell che
 import { installExtensions } from './features/extensions.mjs'; // ---- extensions
 import { installDebug } from './features/debug.mjs'; // ---- debug
 import { installLsp } from './features/lsp.mjs'; // ---- lsp
+import { installRemote } from './features/remote.mjs'; // ---- remote
+import { installAi } from './features/ai.mjs'; // ---- ai
 /* global monaco */
 
 export const runCommand = (id, args) => registry.run(id, args, { source: 'ui' });
@@ -46,6 +48,8 @@ export async function start() {
   installExtensions(); // ---- extensions
   installDebug(); // ---- debug
   installLsp(); // ---- lsp
+  installRemote(); // ---- remote
+  installAi(); // ---- ai
   const kb = await invoke('store:get', 'keybindings'); keybindings.load(Array.isArray(kb) ? kb : []); pushKeymapToMenu();
   await loadUserLanguages(); await loadSnippets();
   applyLayout();
@@ -57,7 +61,7 @@ export async function start() {
 function pushKeymapToMenu() { const m = {}; for (const [id, keys] of keybindings.byCommand) m[id] = keys[0]; invoke('menu:setKeymap', m); }
 
 // ------------------------------------------------------------------ layout
-const VIEWS = [['explorer', 'files', 'Explorer'], ['search', 'search', 'Search'], ['outline', 'outline', 'Outline / Function List'], ['git', 'git', 'Source Control'], ['debug', 'debug', 'Run and Debug'] /* ---- debug */,['clips', 'clips', 'Clip Library'], ['macros', 'macro', 'Macros & Tools']];
+const VIEWS = [['explorer', 'files', 'Explorer'], ['search', 'search', 'Search'], ['outline', 'outline', 'Outline / Function List'], ['git', 'git', 'Source Control'], ['debug', 'debug', 'Run and Debug'] /* ---- debug */, ['remote', 'remote', 'Remote'] /* ---- remote */, ['ai', 'ai', 'AI Assistant'] /* ---- ai */,['clips', 'clips', 'Clip Library'], ['macros', 'macro', 'Macros & Tools']];
 function buildActivityBar() {
   const bar = document.getElementById('activitybar');
   for (const [id, ic, title] of VIEWS) bar.append(el('button', { 'data-view': id, title, 'aria-label': title, html: icon(ic), onclick: () => toggleView(id) }));
@@ -65,7 +69,7 @@ function buildActivityBar() {
   bar.append(el('button', { title: 'Terminal', 'aria-label': 'Terminal', html: icon('terminal'), onclick: () => runCommand('terminal.toggle') }));
   bar.append(el('button', { title: 'Settings', 'aria-label': 'Settings', html: icon('settings'), onclick: (e) => contextMenu(e.clientX + 10, e.clientY - 120, [
     { label: 'Settings…', run: () => runCommand('workbench.openSettings') }, { label: 'Settings (JSON)', run: () => runCommand('workbench.openSettingsJson') },
-    { label: 'Keyboard Shortcuts', run: () => runCommand('workbench.keybindings') }, { label: 'Color Theme…', run: () => runCommand('workbench.theme') }, '-', { label: 'Command Palette…', run: () => runCommand('workbench.commandPalette') }]) }));
+    { label: 'Keyboard Shortcuts', run: () => runCommand('workbench.keybindings') }, { label: 'Color Theme…', run: () => runCommand('workbench.theme') }, { label: 'AI Assistant…', run: () => runCommand('ai.settings') } /* ---- ai */, '-', { label: 'Command Palette…', run: () => runCommand('workbench.commandPalette') }]) }));
 }
 let currentView = 'explorer';
 function toggleView(id) {

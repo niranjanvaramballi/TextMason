@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "textmason"
 path = "src/main.rs"
 
+[features]
+# Test builds only (`--features uat`): the app honours TEXTMASON_UAT and runs the UI acceptance suite. Release builds never enable it,
+# so a shipped binary contains no test driver at all.
+uat = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -36,5 +41,7 @@ tm-search = { path = "../crates/tm-search" }
 tm-dap = { path = "../crates/tm-dap" }
 tm-lsp = { path = "../crates/tm-lsp" }
 tm-ext = { path = "../crates/tm-ext" }
+tm-ai = { path = "../crates/tm-ai" }
+tm-remote = { path = "../crates/tm-remote" }
 base64 = "0.22"
 url = "2"

@@ -5,6 +5,7 @@ mod fsx;
 mod hostproc;
 mod jsonc;
 mod manifest;
+mod market;
 mod node;
 mod semver;
 mod service;
@@ -133,6 +134,12 @@ pub(crate) async fn handle_with<H: Host + Clone + 'static>(host: &H, ctx: &Ctx, 
             Value::Bool(u64::try_from(rid).is_ok_and(|rid| svc.respond(rid, &payload)))
         }),
         "ext:configChanged" => ok(svc.config_changed()),
+        // optional {refresh: true} skips the one-hour cache
+        "ext:marketplace" => svc.marketplace(a.val(0).get("refresh") == Some(&Value::Bool(true))).await,
+        "ext:marketplaceInstall" => match nstr(&a, 0, "id") {
+            Ok(id) => svc.marketplace_install(id).await,
+            Err(e) => Err(e),
+        },
         _ => return None,
     })
 }

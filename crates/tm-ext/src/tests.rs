@@ -492,7 +492,8 @@ async fn a_crashing_host_restarts_with_backoff_and_the_crasher_is_quarantined() 
     sigkill(svc.host_pid().unwrap());
     assert!(bombing.await.unwrap().is_err());
     until("bomb crashed", || r.state_of("test.bomb") == "crashed").await;
-    assert!(r.logs().contains("not restarting test.bomb until it is re-enabled"));
+    // the state changes under the lock before the log line is emitted
+    until("quarantine logged", || r.logs().contains("not restarting test.bomb until it is re-enabled")).await;
     assert!(r.events().iter().any(|e| e["type"] == "state" && e["id"] == "test.bomb" && e["state"] == "crashed"));
     until("steady active again", || svc.host_pid().is_some() && r.state_of("test.steady") == "active").await;
     assert_eq!(r.ok("ext:executeCommand", json!(["steady.ping"])).await, "pong");
@@ -665,3 +666,6 @@ async fn shutdown_stops_every_host_after_deactivating() {
     assert!(r.root().join("test.s-1.0.0/bye").is_file());
     assert!(!r.logs().contains("restarting"));
 }
+
+#[path = "market_tests.rs"]
+mod market_tests;

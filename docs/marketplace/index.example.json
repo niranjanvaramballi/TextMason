@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "extensions": [
+    {
+      "id": "textmason-samples.toml-language",
+      "name": "TOML Language",
+      "publisher": "textmason-samples",
+      "description": "Syntax colouring, comment toggling and snippets for TOML files. Declarative only: no code runs.",
+      "version": "1.0.0",
+      "engines": {
+        "textmason": ">=0.1.0 <1"
+      },
+      "permissions": [],
+      "download": "https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/dist/textmason-samples.toml-language-1.0.0.zip",
+      "sha256": "79aa88e31fd7f24f098abcb7e095abccaf6b2bb339d0f829ad08ed3bba61f508",
+      "size": 1675,
+      "homepage": "https://github.com/niranjanvaramballi/textmason-extensions/tree/main/samples/toml-language"
+    },
+    {
+      "id": "textmason-samples.word-count-plus",
+      "name": "Word Count Plus",
+      "publisher": "textmason-samples",
+      "description": "Live word count in the status bar, a Count Words command and word completions from the current document.",
+      "version": "1.0.0",
+      "engines": {
+        "textmason": ">=0.1.0 <1"
+      },
+      "permissions": [],
+      "download": "https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/dist/textmason-samples.word-count-plus-1.0.0.zip",
+      "sha256": "6c9f0b6b52dcd07e9fbb4c5f7af28994c25e870706db9565f6344831078614c9",
+      "size": 1516,
+      "homepage": "https://github.com/niranjanvaramballi/textmason-extensions/tree/main/samples/word-count-plus"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
-// Integrated terminal (FR-X04): xterm.js views bound to main-process PTYs over the pty:* channels.
+// Integrated terminal (FR-X04): xterm.js views bound to main-process PTYs over the pty:* channels, and remote shells
+// (SSH, containers) over the remote:shell* channels. Views are keyed "p<id>" (local) or "r<id>" (remote).
 import { Terminal } from '/vendor/xterm/lib/xterm.mjs';
 import { FitAddon } from '/vendor/xterm-fit/lib/addon-fit.mjs';
 import { findTermLinks, resolveTermPath, osc7Path } from '/core/termlinks.mjs';
@@ -25,6 +26,8 @@ function xtermTheme() {
   PALETTES[kind].forEach((c, i) => { theme[(i < 8 ? '' : 'bright') + (i < 8 ? ANSI[i] : ANSI[i - 8][0].toUpperCase() + ANSI[i - 8].slice(1))] = c; });
   return theme;
 }
+const PTY_IO = { prefix: 'p', write: (id, d) => invoke('pty:write', id, d), resize: (id, c, r) => invoke('pty:resize', id, c, r), kill: (id) => invoke('pty:kill', id), ack: (id, n) => invoke('pty:ack', id, n) };
+const REMOTE_IO = { prefix: 'r', write: (id, d) => invoke('remote:shellWrite', id, d), resize: (id, c, r) => invoke('remote:shellResize', id, c, r), kill: (id) => invoke('remote:shellKill', id), ack: (id, n) => invoke('remote:shellAck', id, n) };
 function xtermOptions() {
   const s = state.settings;
   return { fontFamily: s['editor.fontFamily'], fontSize: s['terminal.fontSize'] > 0 ? s['terminal.fontSize'] : Math.max(8, (s['editor.fontSize'] || 14) - 1), scrollback: Number.isInteger(s['terminal.scrollback']) && s['terminal.scrollback'] >= 0 ? s['terminal.scrollback'] : 5000 };
@@ -37,8 +40,10 @@ export class XtermPanel {
     this.terms = new Map(); this.active = null;
     if (!document.querySelector('link[href="/vendor/xterm/css/xterm.css"]')) document.head.append(el('link', { rel: 'stylesheet', href: '/vendor/xterm/css/xterm.css' }));
     keybindings.scope = (e, id) => !e.target?.closest?.('.xterm') || PASS_THROUGH.has(id) || (MAC && e.metaKey);
-    on('pty:data', ({ id, data }) => { const t = this.terms.get(id); if (t) t.term.write(data, () => invoke('pty:ack', id, data.length)); });
-    on('pty:exit', ({ id, code, signal }) => this.#exited(id, code, signal));
+    for (const [io, data, exit] of [[PTY_IO, 'pty:data', 'pty:exit'], [REMOTE_IO, 'remote:data', 'remote:exit']]) {
+      on(data, ({ id, data: text }) => { const t = this.terms.get(io.prefix + id); if (t) t.term.write(text, () => io.ack(id, text.length)); });
+      on(exit, ({ id, code, signal }) => this.#exited(io.prefix + id, code, signal));
+    }
     let frame = 0;
     new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => this.fit()); }).observe(host);
     new MutationObserver(() => { const theme = xtermTheme(); for (const t of this.terms.values()) t.term.options.theme = theme; }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -47,28 +52,36 @@ export class XtermPanel {
   get size() { return this.terms.size; }
   hasFocus() { return !!document.activeElement?.closest?.('.xterm'); }
 
-  async create({ shellId, cwd } = {}) {
+  create({ shellId, cwd } = {}) {
+    return this.#mount(PTY_IO, (cols, rows) => invoke('pty:create', { shellId, cwd, folder: state.folder || undefined, cols, rows }).then((info) => ({ ...info, title: info.shell })));
+  }
+  /** A remote shell: open(cols, rows) starts it and resolves to {id, title}. File links are local-only, so none here. */
+  attachRemote(open) { return this.#mount(REMOTE_IO, open); }
+  async #mount(io, open) {
     const view = el('div', { class: 'xterm-view' });
     this.host.append(view);
     const term = new Terminal({ ...xtermOptions(), theme: xtermTheme(), allowProposedApi: false, cursorBlink: true, macOptionIsMeta: false, rightClickSelectsWord: true });
     const fit = new FitAddon(); term.loadAddon(fit); term.open(view);
     try { fit.fit(); } catch { /* hidden host: fitted on the next resize */ }
     let info;
-    try { info = await invoke('pty:create', { shellId, cwd, folder: state.folder || undefined, cols: term.cols, rows: term.rows }); } catch (e) { term.dispose(); view.remove(); throw e; }
-    const t = { id: info.id, term, fit, view, cwd: info.cwd, shell: info.shell, exited: false, option: el('option', { value: info.id }, `${info.id}: ${info.shell}`) };
-    this.terms.set(t.id, t);
-    term.onData((d) => { if (!t.exited) invoke('pty:write', t.id, d); });
-    term.onResize(({ cols, rows }) => { if (!t.exited) invoke('pty:resize', t.id, cols, rows); });
+    try { info = await open(term.cols, term.rows); } catch (e) { term.dispose(); view.remove(); throw e; }
+    const key = io.prefix + info.id;
+    const t = { key, id: info.id, io, term, fit, view, cwd: info.cwd, shell: info.title, exited: false, option: el('option', { value: key }, `${info.id}: ${info.title}`) };
+    this.terms.set(key, t);
+    term.onData((d) => { if (!t.exited) io.write(t.id, d); });
+    term.onResize(({ cols, rows }) => { if (!t.exited) io.resize(t.id, cols, rows); });
     term.attachCustomKeyEventHandler((e) => this.#key(t, e));
-    term.registerLinkProvider({ provideLinks: (y, cb) => this.#links(t, y).then(cb) });
-    term.parser.registerOscHandler(7, (data) => { t.osc7 = osc7Path(data); return true; });
+    if (io === PTY_IO) {
+      term.registerLinkProvider({ provideLinks: (y, cb) => this.#links(t, y).then(cb) });
+      term.parser.registerOscHandler(7, (data) => { t.osc7 = osc7Path(data); return true; });
+    }
     this.select.append(t.option);
-    this.show(t.id);
+    this.show(key);
     return t;
   }
-  show(id) {
-    const t = this.terms.get(+id); if (!t) return;
-    this.active = t.id; this.select.value = String(t.id);
+  show(key) {
+    const t = this.terms.get(String(key)); if (!t) return;
+    this.active = t.key; this.select.value = t.key;
     for (const x of this.terms.values()) x.view.classList.toggle('active', x === t);
     this.fit(); t.term.focus();
   }
@@ -77,10 +90,10 @@ export class XtermPanel {
     if (t && this.host.clientWidth > 0 && this.host.clientHeight > 0) { try { t.fit.fit(); } catch { /* not rendered yet */ } }
   }
   focus() { this.terms.get(this.active)?.term.focus(); }
-  kill(id = this.active) {
-    const t = this.terms.get(id); if (!t) return;
-    if (!t.exited) invoke('pty:kill', t.id);
-    this.terms.delete(t.id); t.term.dispose(); t.view.remove(); t.option.remove();
+  kill(key = this.active) {
+    const t = this.terms.get(key); if (!t) return;
+    if (!t.exited) t.io.kill(t.id);
+    this.terms.delete(t.key); t.term.dispose(); t.view.remove(); t.option.remove();
     const next = [...this.terms.keys()].pop();
     if (next) this.show(next); else { this.active = null; this.onEmpty(); }
   }
@@ -89,10 +102,10 @@ export class XtermPanel {
     if (pick) await this.create({ shellId: pick.id });
   }
 
-  #exited(id, code, signal) {
-    const t = this.terms.get(id); if (!t) return;
+  #exited(key, code, signal) {
+    const t = this.terms.get(key); if (!t) return;
     t.exited = true; t.option.textContent = `${t.id}: ${t.shell} (exited)`;
-    t.term.write(`\r\n\x1b[2m[Process exited with code ${code}${signal ? `, signal ${signal}` : ''}]\x1b[0m\r\n`);
+    t.term.write(`\r\n\x1b[2m[Process exited${code == null ? '' : ` with code ${code}`}${signal ? `, signal ${signal}` : ''}]\x1b[0m\r\n`);
   }
   /** Copy/paste on Ctrl+Shift+C/V (Cmd+C/V on macOS); Ctrl+C copies only with a selection, else it interrupts. */
   #key(t, e) {

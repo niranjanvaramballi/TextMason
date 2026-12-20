@@ -28,5 +28,9 @@ async fn route<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) -> Opti
     if let Some(r) = tm_lsp::handle(host, channel, args).await { return Some(r); }
     // ---- tm-ext
     if let Some(r) = tm_ext::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-ai
+    if let Some(r) = tm_ai::handle(host, channel, args).await { return Some(r); }
+    // ---- tm-remote
+    if let Some(r) = tm_remote::handle(host, channel, args).await { return Some(r); }
     None
 }

@@ -33,6 +33,8 @@ pub struct Ctx {
     pub renderer_timeout: Duration,
     /// How long the host may take to load before it counts as failed.
     pub start_timeout: Duration,
+    /// Lets the marketplace use plain http, so tests can serve it from localhost. Never set in the app.
+    pub(crate) allow_plain_http: bool,
 }
 
 impl Ctx {
@@ -45,6 +47,7 @@ impl Ctx {
             max_restart_delay: Duration::from_millis(30_000),
             renderer_timeout: Duration::from_millis(10_000),
             start_timeout: Duration::from_secs(30),
+            allow_plain_http: false,
         }
     }
 }
@@ -118,6 +121,7 @@ pub struct Service {
     pub(crate) root: PathBuf,
     pub(crate) staging: PathBuf,
     state_file: PathBuf,
+    pub(crate) market_cache: PathBuf,
     pub(crate) ctx: Ctx,
     pub(crate) hooks: Hooks,
     st: Mutex<State>,
@@ -140,7 +144,7 @@ fn pkg_str<'a>(pkg: &'a Value, key: &str) -> Option<&'a str> {
     pkg.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
@@ -149,6 +153,7 @@ impl Service {
         let _ = fs::create_dir_all(&root);
         let state_file = root.join("extensions.json");
         let staging = root.join(".staging");
+        let market_cache = root.parent().map_or_else(|| root.join(crate::market::CACHE_FILE), |p| p.join(crate::market::CACHE_FILE));
         // copies left behind by an earlier run that stopped between inspect and install
         remove_tree(&staging);
         let prefs = read_json(&state_file).ok().and_then(|v| v.get("extensions").and_then(Value::as_object).cloned()).unwrap_or_default();
@@ -156,6 +161,7 @@ impl Service {
             root,
             staging,
             state_file,
+            market_cache,
             ctx,
             hooks,
             st: Mutex::new(State { prefs, ..Default::default() }),
@@ -274,6 +280,7 @@ impl Service {
     }
 
     pub fn list(&self) -> Value {
+        let market = self.cached_entries().unwrap_or_default();
         let st = self.st();
         let mut out: Vec<(String, Value)> = st
             .installed
@@ -292,6 +299,7 @@ impl Service {
                     "errors": r.errors, "warnings": r.warnings, "permissions": permission_list(m.map_or(&[][..], |m| &m.permissions[..])),
                     "hasCode": m.is_some_and(|m| m.main.is_some()), "activationEvents": m.map_or(vec![], |m| m.activation_events.clone()),
                     "contributes": m.map(|m| serde_json::to_value(&m.contributes).unwrap_or(Value::Null)),
+                    "update": self.update_for(&market, &r.id, pkg_str(&r.pkg, "version")),
                 });
                 (display, v)
             })

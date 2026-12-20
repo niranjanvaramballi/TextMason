@@ -1,20 +1,27 @@
 // UAT: user journeys driven with real keyboard and mouse input (sendInputEvent) against the running app.
 // Run: TEXTMASON_UAT=test/uat/uat.mjs TEXTMASON_SMOKE_OUT=uat.json electron .   (fixtures: scripts/make-fixtures.js /tmp/fx)
+// Tauri app: node test/uat/launch-tauri.mjs <textmason executable>   (api.host === 'tauri'; input is synthesised in the page)
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const FX = process.env.TEXTMASON_FIXTURE || '/tmp/fx';
 const J = (...p) => path.join(FX, ...p);
 const CTRL = process.platform === 'darwin' ? 'cmd' : 'ctrl';
+const LOG = process.env.TEXTMASON_UAT_LOG || path.join(os.tmpdir(), 'uat-progress.log');
 
 export default async function uat(api) {
   const results = {}; const { key, type, click, sleep } = api;
   const R = (body) => api.exec(`(async () => { const a = await import('/app.mjs'); const wb = a.wb; const { state } = await import('/state.mjs'); const { registry } = await import('/commands.mjs'); ${body} })()`);
   const ONLY = process.env.TEXTMASON_UAT_ONLY ? new RegExp(process.env.TEXTMASON_UAT_ONLY, 'i') : null; // filtered local runs; the release gate runs everything
-  const step = async (name, fn) => { if (ONLY && !ONLY.test(name)) return; fs.appendFileSync(process.env.TEXTMASON_UAT_LOG || '/tmp/uat-progress.log', `${new Date().toISOString().slice(11, 19)} START ${name}\n`); try { const r = await fn(); results[name] = r === true ? 'PASS' : 'FAIL ' + JSON.stringify(r)?.slice(0, 400); } catch (e) { results[name] = 'ERROR ' + String(e.stack || e).slice(0, 400); }
+  const step = async (name, fn) => { if (ONLY && !ONLY.test(name)) return; fs.appendFileSync(LOG, `${new Date().toISOString().slice(11, 19)} START ${name}\n`); try { const r = await fn(); results[name] = r === true ? 'PASS' : 'FAIL ' + JSON.stringify(r)?.slice(0, 400); } catch (e) { results[name] = 'ERROR ' + String(e.stack || e).slice(0, 400); }
+    if (results[name] !== 'PASS') await api.onFail?.(name);
     const n = await api.exec('(window.__uatErrors || []).length'); if (n > errCount) { errorSteps.push(`${name}: ` + (await api.exec(`(window.__uatErrors || []).slice(${errCount}).map((e) => e.slice(0, 160)).join(' || ')`))); errCount = n; } };
   let errCount = 0; const errorSteps = [];
+  /** A step that cannot run in this app or on this system is recorded as skipped with the reason (never silently dropped). */
+  const skip = (name, reason) => { if (!ONLY || ONLY.test(name)) results[name] = 'SKIP ' + reason; };
+  const TAURI = api.host === 'tauri'; const WIN = process.platform === 'win32';
   const until = async (js, ms = 6000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await R(js).catch(() => false)) return true; await sleep(100); } return false; };
   const wordPoint = (word, nth = 0) => R(`const ed = wb.activeEditor(); const m = ed.getModel(); let off = -1; for (let i = 0; i <= ${nth}; i++) off = m.getValue().indexOf(${JSON.stringify(word)}, off + 1);
     const pos = m.getPositionAt(off + 1); ed.revealPositionInCenter(pos); await new Promise((r) => setTimeout(r, 120)); const vp = ed.getScrolledVisiblePosition(pos); const rc = ed.getDomNode().getBoundingClientRect();
@@ -24,10 +31,10 @@ export default async function uat(api) {
   const palette = async (query) => { await key('P', [CTRL, 'shift']); await sleep(200); await type(query); await sleep(250); await key('Enter'); await sleep(300); };
   const focusEditor = () => R('wb.activeEditor().focus(); return true');
 
-  await api.exec(`window.__uatErrors = []; window.addEventListener('error', (e) => window.__uatErrors.push(String(e.error && e.error.stack || e.message).slice(0, 900))); const oe = console.error; console.error = (...a) => { window.__uatErrors.push(a.map((x) => String(x && x.stack || x)).join(' ').slice(0, 900)); oe(...a); }; true`);
+  await api.exec(`window.__uatErrors = []; window.addEventListener('error', (e) => window.__uatErrors.push(String(e.error && e.error.stack ? e.message + ' @ ' + e.error.stack : e.message).slice(0, 900))); const oe = console.error; console.error = (...a) => { window.__uatErrors.push(a.map((x) => x instanceof Error ? x.message + ' @ ' + x.stack : String(x)).join(' ').slice(0, 900)); oe(...a); }; true`);
   // Run the scripted smoke suite first (shares the same app instance and coverage)
   const smokeSrc = fs.readFileSync(path.resolve('test/e2e/smoke.js'), 'utf8');
-  fs.appendFileSync(process.env.TEXTMASON_UAT_LOG || '/tmp/uat-progress.log', 'smoke start\n'); const smoke = await api.exec(smokeSrc); fs.appendFileSync(process.env.TEXTMASON_UAT_LOG || '/tmp/uat-progress.log', 'smoke done\n');
+  fs.appendFileSync(LOG, 'smoke start\n'); const smoke = await api.exec(smokeSrc); fs.appendFileSync(LOG, 'smoke done\n');
   for (const [k, v] of Object.entries(smoke)) if (k !== 'consoleErrors') results['SMOKE ' + k] = v;
   errCount = await api.exec('(window.__uatErrors || []).length'); if (errCount) errorSteps.push('smoke: ' + errCount);
   await R('for (const g of [...wb.groups].reverse()) for (const id of [...g.tabs]) await wb.closeDoc(id, wb.groups.indexOf(g), { force: true }); return true');
@@ -190,7 +197,7 @@ export default async function uat(api) {
   await step('UAT Basic terminal: Ctrl+` runs a command and shows output', async () => {
     await key('`', [CTRL]);
     await until('return /\\S/.test(document.querySelector(".xterm-rows, .term-out")?.textContent || "")', 8000); // shell prompt is up
-    await R('document.querySelector(".xterm-helper-textarea, .term-in input")?.focus(); return true'); await type('echo uat-$((6*7))\n');
+    await R('document.querySelector(".xterm-helper-textarea, .term-in input")?.focus(); return true'); await type(WIN ? 'echo uat-$(6*7)\n' : 'echo uat-$((6*7))\n'); // PowerShell on Windows
     // ---- terminal: the Basic view is now the fallback; the integrated terminal renders through xterm.js
     return (await until('return [...document.querySelectorAll(".term-out, .xterm-rows")].some((e) => e.textContent.includes("uat-42"))', 6000)) || await R('return document.querySelector(".term-out, .xterm-rows")?.textContent.slice(-200)');
   });
@@ -405,7 +412,7 @@ export default async function uat(api) {
   const stepDir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'steps');
   for (const f of (fs.existsSync(stepDir) ? fs.readdirSync(stepDir) : []).filter((x) => x.endsWith('.mjs')).sort()) {
     const mod = await import(new URL('./steps/' + f, import.meta.url).href);
-    await mod.default({ api, step, R, key, type, click, sleep, until, J, FX, CTRL, text, activePath, palette, focusEditor, closeAll, fs, path });
+    await mod.default({ api, step, skip, TAURI, WIN, R, key, type, click, sleep, until, J, FX, CTRL, text, activePath, palette, focusEditor, closeAll, fs, path });
     await closeAll();
   }
   await R(`(await import('/features/keyboard.mjs')).setLastMacro([]); return true`); // the sweep checks commands, not long macro runs

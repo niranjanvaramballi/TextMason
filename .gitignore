@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# packaged sample extensions for the marketplace index
+!docs/marketplace/dist/
 build/protected/
 reports/
 *.log

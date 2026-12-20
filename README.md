@@ -33,6 +33,7 @@ Version 0.2.0, the first release built on the new Rust engine. Download the file
 |---|---|---|---|
 | `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 6 MB |
 | `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 7 MB |
+| `TextMason_0.2.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
 | `TextMason_0.2.0_aarch64.dmg` | macOS 10.15+, Apple Silicon (M1–M4) | Disk image | 7 MB |
 | `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 7 MB |
 | `TextMason_0.2.0_amd64.deb` | Debian, Ubuntu, Mint (64-bit) | Package | 8 MB |
@@ -63,6 +64,13 @@ To uninstall: **Settings → Apps → Installed apps → TextMason → Uninstall
   ```
   msiexec /x TextMason_0.2.0_x64_en-US.msi /qn
   ```
+
+### Windows: portable (.zip)
+1. Right-click `TextMason_0.2.0_x64-portable.zip` → **Extract All…** and pick any folder you can write to (for example a USB stick or `Documents\TextMason`).
+2. Double-click `textmason.exe` in that folder. If **"Windows protected your PC"** appears, click **More info**, then **Run anyway**.
+3. Settings, recent files, extensions and unsaved work are kept in the `data` folder next to `textmason.exe`. Keep the file named `portable` beside it: without it TextMason uses the normal per-user settings folder.
+
+Nothing is written to the registry or the Start menu. To remove it, close TextMason and delete the folder. The portable version needs the WebView2 Runtime, which Windows 11 and up-to-date Windows 10 already have; otherwise install it from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 ### macOS (.dmg)
 1. Download the disk image for your Mac (**Apple menu → About This Mac**: "Apple M…" means Apple Silicon, "Intel" means Intel).

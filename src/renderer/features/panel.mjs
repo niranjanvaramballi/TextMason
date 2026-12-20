@@ -89,6 +89,12 @@ async function newTerminal(opts = {}) {
   };
   creating = run(); try { await creating; } finally { creating = null; }
 }
+/** A remote shell (SSH, container) in the terminal panel; open(cols, rows) starts it and resolves to {id, title}. */
+export async function newRemoteTerminal(open) {
+  const m = await terminalMode(); showPanel('terminal');
+  if (m !== 'pty') throw new Error('Remote terminals need the full terminal, which is unavailable here.');
+  return pty.attachRemote(open);
+}
 function ensureTerminal() {
   if (creating) return;
   if (pty ? pty.size : terms.size) return pty ? pty.focus() : terms.get(activeTerm)?.input.focus();

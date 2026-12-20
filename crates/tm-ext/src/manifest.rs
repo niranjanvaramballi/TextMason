@@ -49,7 +49,7 @@ pub fn builtin_command(command: &str) -> bool {
 fn re(p: &str) -> Regex {
     Regex::new(p).expect("static pattern")
 }
-static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z0-9][a-z0-9-]*$"));
+pub(crate) static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-z0-9][a-z0-9-]*$"));
 static COMMAND_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$"));
 static LANG_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9_.+-]+$"));
 static LANG_EXT: LazyLock<Regex> = LazyLock::new(|| re(r"^\.[^\\/]+$"));

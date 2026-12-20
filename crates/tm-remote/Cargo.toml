@@ -1,0 +1,37 @@
+[package]
+name = "tm-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# FTP / FTPS client (MIT/Apache-2.0); ring backend so no C toolchain (cmake/nasm) is needed on Windows
+suppaftp = { version = "13", default-features = false, features = ["tokio-rustls-ring"] }
+# OS root certificates for FTPS (Apache-2.0/MIT/ISC)
+rustls-native-certs = "0.8"
+# pure-Rust SSH client (Apache-2.0); ring crypto, no OpenSSL/libssh2
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-dh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+# SFTP subsystem over a russh channel (Apache-2.0)
+russh-sftp = "4"
+# OS credential store: Windows Credential Manager, macOS Keychain, Secret Service (MIT/Apache-2.0)
+keyring = "4"
+# real pseudo-terminal for container shells, already in the tree via tm-term (MIT)
+portable-pty = "0.9"
+# SHA-256 certificate fingerprints; already in the tree as the TLS and SSH crypto backend
+ring = "0.17"
+
+[dev-dependencies]
+# test servers: FTP/FTPS (libunftp, Apache-2.0) with a disk back end, and a self-signed certificate (rcgen, MIT/Apache-2.0)
+libunftp = { version = "0.27", default-features = false, features = ["ring"] }
+unftp-sbe-fs = "0.4"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+# random host keys and user keys for the test SSH server
+rand = "0.10"
+# password check in the test FTP server (Apache-2.0 / MIT, already pulled in by libunftp)
+unftp-core = "0.1"
+async-trait = "0.1"

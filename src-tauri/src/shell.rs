@@ -218,6 +218,7 @@ pub fn destroy_main(app: &tauri::AppHandle) {
     let app = app.clone();
     tm_term::kill_all();
     tm_lsp::kill_all();
+    tm_remote::kill_all();
     tauri::async_runtime::block_on(async { tm_ext::shutdown().await; tm_git::dispose().await; });
     tm_dap::dispose();
     let _ = app.clone().run_on_main_thread(move || {

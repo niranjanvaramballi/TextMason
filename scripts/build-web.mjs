@@ -1,13 +1,16 @@
 // Assembles the UI for the Tauri shell into build/web: the protected (obfuscated, hook-free) renderer and core
 // modules plus Monaco and xterm.js, with the page's CSP widened for Tauri's own IPC channel only.
+// --no-protect: test build for the UI acceptance suite: the plain sources with their test hooks, not obfuscated.
+// Never ship it; release builds (CI `package` job) run this script without the flag.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'build', 'web');
-const prot = path.join(root, 'build', 'protected', 'src');
-if (!process.argv.includes('--no-protect') || !fs.existsSync(prot)) execFileSync(process.execPath, [path.join(root, 'scripts', 'protect.mjs')], { cwd: root, stdio: 'inherit' });
+const unprotected = process.argv.includes('--no-protect');
+const prot = unprotected ? path.join(root, 'src') : path.join(root, 'build', 'protected', 'src');
+if (!unprotected) execFileSync(process.execPath, [path.join(root, 'scripts', 'protect.mjs')], { cwd: root, stdio: 'inherit' });
 
 fs.rmSync(out, { recursive: true, force: true });
 const cp = (from, to, filter) => fs.cpSync(from, to, { recursive: true, filter });
@@ -33,4 +36,4 @@ fs.writeFileSync(html, s);
 
 let n = 0, bytes = 0;
 (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else { n++; bytes += fs.statSync(p).size; } } })(out);
-console.log(`build/web: ${n} files, ${(bytes / 1e6).toFixed(1)} MB`);
+console.log(`build/web: ${n} files, ${(bytes / 1e6).toFixed(1)} MB${unprotected ? ' [TEST BUILD: unprotected, test hooks kept]' : ''}`);

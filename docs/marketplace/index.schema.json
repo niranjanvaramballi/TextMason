@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/index.schema.json",
+  "title": "TextMason extension marketplace index",
+  "description": "The catalog TextMason reads from the extensions.marketplaceUrl setting. Each entry links to a packaged .zip; TextMason refuses a download whose size or SHA-256 differs from the entry, and still validates the package and asks for risky permissions before installing.",
+  "type": "object",
+  "required": ["schema", "extensions"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": 1, "description": "Format version of this file." },
+    "extensions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "httpsUrl": { "type": "string", "pattern": "^https://[^/@\\s]+(/\\S*)?$" },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "entry": {
+      "type": "object",
+      "required": ["id", "name", "publisher", "version", "engines", "download", "sha256", "size", "homepage"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$",
+          "description": "<publisher>.<name> exactly as in the package's package.json; must start with the publisher field followed by a dot. Unique in the index."
+        },
+        "name": { "type": "string", "minLength": 1, "description": "Display name shown on the card (package.json displayName)." },
+        "publisher": { "$ref": "#/$defs/name", "description": "package.json publisher." },
+        "description": { "type": "string", "description": "One or two sentences shown on the card." },
+        "version": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "description": "Semantic version; must equal the version in the package. Installed extensions with a lower version are offered this one as an update."
+        },
+        "engines": {
+          "type": "object",
+          "required": ["textmason"],
+          "properties": { "textmason": { "type": "string", "minLength": 1, "description": "npm-style range of TextMason versions, e.g. \">=0.2.0 <1\"." } }
+        },
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["workspace.read", "workspace.write", "clipboard", "network", "process.spawn"] },
+          "description": "Copy of the package's permissions, shown before download. The package's own manifest is what is enforced and confirmed."
+        },
+        "download": { "$ref": "#/$defs/httpsUrl", "description": "https link to the .zip. Redirects are followed only to https links (GitHub release assets are fine)." },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "SHA-256 of the .zip, checked before it is unpacked." },
+        "size": { "type": "integer", "minimum": 1, "maximum": 104857600, "description": "Exact size of the .zip in bytes (at most 100 MB)." },
+        "homepage": { "$ref": "#/$defs/httpsUrl", "description": "Source code or documentation." },
+        "icon": { "$ref": "#/$defs/httpsUrl", "description": "Optional https link to a square PNG or SVG." }
+      }
+    }
+  }
+}

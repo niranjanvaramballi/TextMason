@@ -1,10 +1,10 @@
-// Fails when any installer under the given folder is 50 MB or larger (the project's size limit).
+// Fails when any installer (or the portable .zip) under the given folder is 50 MB or larger (the project's size limit).
 // Linux ships .deb and .rpm, which use the system WebKitGTK; an AppImage must carry WebKitGTK itself (about 80 MB), so none is built.
 import { readdirSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
 const LIMIT = 50 * 1024 * 1024;
-const KINDS = new Set(['.exe', '.msi', '.dmg', '.appimage', '.deb', '.rpm']);
+const KINDS = new Set(['.exe', '.msi', '.dmg', '.appimage', '.deb', '.rpm', '.zip']); // .zip: the portable Windows version
 
 function* walk(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
