@@ -135,7 +135,8 @@ fn selection_copy_paste_clear_and_scrolling(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at(0.0, 0.0), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(at(5.0, 0.0), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(at(5.0, 0.0), MouseButton::Left, Modifiers::default());
-    cx.simulate_keystrokes("ctrl-shift-c");
+    // the terminal follows the host's copy convention (Cmd+C on macOS, Ctrl+Shift+C elsewhere)
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-shift-c" });
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("hello"));
     cx.simulate_click(at(1.0, 1.0), Modifiers::default());
     wb.read_with(cx, |w, app| assert!(w.terminal.read(app).panel.active_tab().unwrap().term.selection.is_none(), "a plain click clears the selection"));
