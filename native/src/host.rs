@@ -110,6 +110,8 @@ mod tests {
         assert_eq!(app_data_dir("win32", env(&[("APPDATA", "C:\\Users\\a\\AppData\\Roaming")])), Some(PathBuf::from("C:\\Users\\a\\AppData\\Roaming").join(IDENTIFIER)));
         assert_eq!(app_data_dir("darwin", env(&[("HOME", "/Users/a")])), Some(PathBuf::from("/Users/a/Library/Application Support").join(IDENTIFIER)));
         assert_eq!(app_data_dir("linux", env(&[("HOME", "/home/a")])), Some(PathBuf::from("/home/a/.local/share").join(IDENTIFIER)));
+        // "/x" is only an absolute path on Unix hosts, so this case can't be checked from Windows
+        #[cfg(not(windows))]
         assert_eq!(app_data_dir("linux", env(&[("HOME", "/home/a"), ("XDG_DATA_HOME", "/x")])), Some(PathBuf::from("/x").join(IDENTIFIER)));
         assert_eq!(app_data_dir("linux", env(&[("HOME", "/home/a"), ("XDG_DATA_HOME", "rel")])), Some(PathBuf::from("/home/a/.local/share").join(IDENTIFIER)));
         assert_eq!(app_data_dir("win32", env(&[("APPDATA", "")])), None);

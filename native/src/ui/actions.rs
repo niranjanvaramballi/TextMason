@@ -102,7 +102,18 @@ pub fn key_for_platform(key: &str, mac: bool) -> Option<String> {
         _ => key,
     };
     let word = if mac { "alt-" } else { "ctrl-" };
-    Some(k.split(' ').map(|stroke| stroke.strip_prefix("word-").map_or_else(|| stroke.to_string(), |rest| format!("{word}{rest}"))).collect::<Vec<_>>().join(" "))
+    // `secondary-` is spelled out here rather than left to GPUI, which would read it as the host OS's key and make the
+    // binding set depend on where it runs instead of on `mac`
+    let secondary = if mac { "cmd-" } else { "ctrl-" };
+    Some(
+        k.split(' ')
+            .map(|stroke| {
+                let stroke = stroke.strip_prefix("word-").map_or_else(|| stroke.to_string(), |rest| format!("{word}{rest}"));
+                stroke.strip_prefix("secondary-").map_or(stroke.clone(), |rest| format!("{secondary}{rest}"))
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// A key string as people read it: `secondary-shift-p` is "Ctrl+Shift+P" (or "⌘⇧P" on macOS).
@@ -160,9 +171,11 @@ mod tests {
         assert_eq!(key_for_platform("mac:cmd-g", false), None);
         assert_eq!(key_for_platform("pc:ctrl-h", true), None);
         assert_eq!(key_for_platform("pc:ctrl-h", false).as_deref(), Some("ctrl-h"));
+        assert_eq!(key_for_platform("secondary-shift-p", true).as_deref(), Some("cmd-shift-p"));
+        assert_eq!(key_for_platform("secondary-k secondary-s", false).as_deref(), Some("ctrl-k ctrl-s"));
         assert_eq!(key_for_platform("word-shift-left", true).as_deref(), Some("alt-shift-left"));
         assert_eq!(key_for_platform("word-backspace", false).as_deref(), Some("ctrl-backspace"));
-        assert_eq!(key_for_platform("secondary-k secondary-o", false).as_deref(), Some("secondary-k secondary-o"));
+        assert_eq!(key_for_platform("secondary-k secondary-o", true).as_deref(), Some("cmd-k cmd-o"));
     }
 
     #[test]
