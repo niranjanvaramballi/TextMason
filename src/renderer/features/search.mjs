@@ -60,13 +60,16 @@ function startFolderSearch() {
   const q = { query: S.isRegex ? S.find : S.extended ? unescapeExtended(S.find).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : S.find, isRegex: S.isRegex || S.extended, matchCase: S.matchCase, wholeWord: S.wholeWord, folders: folder.split(';').map((f) => f.trim()).filter(Boolean), include: splitGlobs(S.include), excludeGlobs: splitGlobs(S.exclude) };
   return new Promise(async (resolve) => {
     let count = 0; const all = [];
-    currentSearch = await invoke('search:start', q);
-    const id = currentSearch;
-    const off = on('search:event', (m) => {
+    // Listen before starting: a small search can finish before invoke() returns its id.
+    let id = null; const early = [];
+    const off = on('search:event', (m) => { if (id === null) early.push(m); else handle(m); });
+    const handle = (m) => {
       if (m.id !== id) return;
       if (m.type === 'batch') for (const r of m.results) { count += r.matches.length; all.push(r); addResultFile(r.file, r.matches, { root: folder }); status.textContent = `Searching… ${count} match(es)`; }
       if (m.type === 'done' || m.type === 'error') { off(); currentSearch = null; status.textContent = m.type === 'error' ? 'Search failed: ' + m.message : `${m.count} match(es) in ${all.length} file(s) · ${m.files} file(s) searched${m.truncated ? ' · result limit reached' : ''}${m.cancelled ? ' · cancelled' : ''}`; resolve(all); }
-    });
+    };
+    currentSearch = id = await invoke('search:start', q);
+    early.splice(0).forEach(handle);
   });
 }
 async function replaceInFolder() {

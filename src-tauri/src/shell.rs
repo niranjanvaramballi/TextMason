@@ -280,18 +280,25 @@ mod tests {
     #[test]
     fn file_arguments_carry_line_and_column_and_keep_drive_letters() {
         let cwd = Path::new("/work");
-        assert_eq!(parse_file_arg("a.rs:12:5", cwd), json!({"path": "/work/a.rs", "line": 12, "column": 5}));
-        assert_eq!(parse_file_arg("a.rs:12", cwd), json!({"path": "/work/a.rs", "line": 12}));
-        assert_eq!(parse_file_arg("/abs/b.txt", cwd), json!({"path": "/abs/b.txt"}));
-        assert_eq!(parse_file_arg("C:", cwd)["path"], "/work/C:");
-        assert_eq!(parse_file_arg("notes:todo", cwd)["path"], "/work/notes:todo");
-        assert_eq!(parse_file_arg("x:1:2:3", cwd), json!({"path": "/work/x:1", "line": 2, "column": 3}));
+        let at = |rel: &str| cwd.join(rel).to_string_lossy().into_owned(); // "\\" between the parts on Windows
+        assert_eq!(parse_file_arg("a.rs:12:5", cwd), json!({"path": at("a.rs"), "line": 12, "column": 5}));
+        assert_eq!(parse_file_arg("a.rs:12", cwd), json!({"path": at("a.rs"), "line": 12}));
+        assert_eq!(parse_file_arg("notes:todo", cwd)["path"], at("notes:todo"));
+        assert_eq!(parse_file_arg("x:1:2:3", cwd), json!({"path": at("x:1"), "line": 2, "column": 3}));
+        #[cfg(not(windows))]
+        {
+            assert_eq!(parse_file_arg("/abs/b.txt", cwd), json!({"path": "/abs/b.txt"}));
+            assert_eq!(parse_file_arg("C:", cwd)["path"], "/work/C:");
+        }
+        #[cfg(windows)]
+        assert_eq!(parse_file_arg(r"C:\abs\b.txt:3", cwd), json!({"path": r"C:\abs\b.txt", "line": 3}));
     }
 
     #[test]
     fn flags_and_dot_are_not_files() {
-        let v = argv_files(&["--new-window".into(), ".".into(), "f.txt".into()], Path::new("/w"));
-        assert_eq!(v, vec![json!({"path": "/w/f.txt"})]);
+        let cwd = Path::new("/w");
+        let v = argv_files(&["--new-window".into(), ".".into(), "f.txt".into()], cwd);
+        assert_eq!(v, vec![json!({"path": cwd.join("f.txt").to_string_lossy()})]);
     }
 
     #[test]

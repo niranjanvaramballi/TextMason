@@ -157,7 +157,8 @@ function applyContributions(c) {
   }
   for (const g of c.grammars) {
     try {
-      if (g.format === 'monarch') { declarative.push(monaco.languages.setMonarchTokensProvider(g.language, g.data)); continue; }
+      // Monarch starts in the first tokenizer state unless told; the Rust back end returns JSON objects with sorted keys, so name 'root'.
+      if (g.format === 'monarch') { const data = g.data && !g.data.start && g.data.tokenizer?.root ? { ...g.data, start: 'root' } : g.data; declarative.push(monaco.languages.setMonarchTokensProvider(g.language, data)); continue; }
       const errs = validateUdl(g.data); if (errs.length) throw new Error(errs.join('; '));
       declarative.push(monaco.languages.setMonarchTokensProvider(g.language, compileMonarch(g.data)));
       if (!c.languages.find((l) => l.id === g.language)?.configuration) declarative.push(monaco.languages.setLanguageConfiguration(g.language, compileLanguageConfiguration(g.data)));

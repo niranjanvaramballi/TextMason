@@ -72,10 +72,16 @@ function screenshot(file) {
   } catch (e) { log(`screenshot failed (${file}): ${e.message}`); return false; }
 }
 
+/** The steps name PC keys; on a Mac, Cmd+Home/End (start/end of document) is Cmd+Up/Down, as a Mac user would press. */
+export function macKey(keyCode, mods, platform = process.platform) {
+  if (platform !== 'darwin' || !mods.includes('cmd')) return keyCode;
+  return { Home: 'Up', End: 'Down' }[keyCode] || keyCode;
+}
+
 const shots = process.env.TEXTMASON_UAT_SHOTS; let failures = 0;
 const api = {
   host: 'tauri', sleep, exec,
-  key: async (keyCode, mods = [], wait = 60) => { await exec(`window.__uat.key(${JSON.stringify(keyCode)}, ${JSON.stringify(mods)})`); await sleep(wait); },
+  key: async (keyCode, mods = [], wait = 60) => { const k = macKey(keyCode, mods); await exec(`window.__uat.key(${JSON.stringify(k)}, ${JSON.stringify(mods)})`); await sleep(wait); },
   // Into editors and inputs a line goes in one page call, so it lands faster than Monaco's suggestion debounce as it did with
   // Electron's queued input. Into the terminal every key becomes its own pty:write call, and Tauri does not keep separate
   // calls in order, so there it is one character per round trip, at human speed.

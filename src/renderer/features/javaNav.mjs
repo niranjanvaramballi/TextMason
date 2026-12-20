@@ -47,16 +47,20 @@ export function installJavaNav() {
   });
   // index lifecycle
   let indexId = null;
-  on('java:event', (m) => {
-    if (m.id !== indexId) return;
+  // The index can finish before invoke('java.index') returns its id (small folders, fast back end): keep events for
+  // unknown ids briefly and replay them once the id is known.
+  const early = new Map();
+  const onJava = (m) => {
+    if (m.id !== indexId) { if (indexId === null || m.id > indexId) { early.set(m.id, [...(early.get(m.id) || []), m]); if (early.size > 8) early.delete(early.keys().next().value); } return; }
     if (m.type === 'progress') { state.javaIndexing = true; state.javaIndexed = m.files; }
     if (m.type === 'done') { state.javaIndexing = false; state.javaIndexed = m.files; if (m.files && !silentNext) toast(`Java index ready: ${m.files} file(s) in ${(m.ms / 1000).toFixed(1)} s`, 'ok', { timeout: 2500 }); }
     emitter.emit('status');
-  });
+  };
+  on('java:event', onJava);
   let silentNext = false;
   registry.register('java.reindex', { title: 'Rebuild Java Index', category: 'Java', run: async (args) => {
     if (!state.folder) return args?.silent ? null : toast('Open a folder containing Java sources first.', 'err');
-    silentNext = !!args?.silent; state.javaIndexing = true; emitter.emit('status'); indexId = await invoke('java.index', state.folder);
+    silentNext = !!args?.silent; state.javaIndexing = true; emitter.emit('status'); indexId = await invoke('java.index', state.folder); const missed = early.get(indexId) || []; early.clear(); missed.forEach(onJava);
   } });
   registry.register('java.gotoClass', { title: 'Go to Java Class…', category: 'Java', run: async () => {
     const { inputBox, quickPick } = await import('../ui.mjs');

@@ -27,10 +27,10 @@ test('FR-CODE-011 JSON validation reports line and column', () => {
   const end = C.validateJson('['); assert.equal(end.ok, false);
 });
 
-test('JSON validation without position info falls back to end of text', () => {
+test('JSON validation without position info locates the error itself', () => {
   const orig = JSON.parse;
   try {
-    JSON.parse = () => { throw new SyntaxError('JSON.parse: weird'); }; assert.deepEqual(C.validateJson('ab\nc'), { ok: false, line: 2, column: 2, message: 'weird' });
+    JSON.parse = () => { throw new SyntaxError('JSON.parse: weird'); }; assert.deepEqual(C.validateJson('ab\nc'), { ok: false, line: 1, column: 1, message: 'weird' });
     JSON.parse = () => { throw new SyntaxError('Unexpected token at position 3'); }; assert.equal(C.validateJson('ab\ncd').column, 1);
   } finally { JSON.parse = orig; }
 });
@@ -156,4 +156,14 @@ test('review: git revision and status edge cases', () => {
   assert.ok(G.isSafeRev('fonctionnalité'));
   assert.deepEqual(G.parseStatusZ('## main\0!! ign\0').map((f) => [f.path, f.unstaged]), [['ign', false]]);
   assert.deepEqual(G.parseBranches('(HEAD detached at abc)\x1f*\nrefs/heads/feature/HEAD\x1f \nrefs/remotes/origin/HEAD\x1f \n').map((b) => b.name), ['feature/HEAD']);
+});
+
+test('JSON error offset matches V8 positions when the engine gives none (WebKit)', async () => {
+  const { jsonErrorOffset } = await import('../src/core/convert.mjs');
+  for (const t of ['{"a":1,}', '[1,2', '{"a" 1}', '{"a":"x\\q"}', '[1] 2', '{"a":01}']) {
+    let v8 = null; try { JSON.parse(t); } catch (e) { v8 = Number(/position (\d+)/.exec(e.message)?.[1]); }
+    assert.equal(jsonErrorOffset(t), v8, t);
+  }
+  assert.equal(jsonErrorOffset('{"a":1}'), 7);
+  assert.equal(jsonErrorOffset('{"a":[true,nul]}'), 11);
 });

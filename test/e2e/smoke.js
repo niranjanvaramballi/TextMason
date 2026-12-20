@@ -69,8 +69,9 @@
   });
   await check('FR-L03 user defined language detected', async () => { const d = await wb.openAndShow(P('sample.kini')); return d.language === 'textmasonini' || d.language; });
   await check('FR-S03 find in files (indexer, streaming)', async () => {
-    const id = await window.textmason.invoke('search:start', { query: 'OrderService', isRegex: false, matchCase: true, wholeWord: true, folders: [FX], include: ['*.java'], excludeGlobs: [] });
-    let done = null; const files = new Set(); const off = window.textmason.on('search:event', (m) => { if (m.id !== id) return; if (m.type === 'batch') m.results.forEach((r) => files.add(r.file.split(/[\\/]/).pop())); if (m.type === 'done') done = m; });
+    let id = null; const early = []; // listen first: the search can finish before invoke() returns its id
+    let done = null; const files = new Set(); const off = window.textmason.on('search:event', (m) => { if (id === null) { early.push(m); return; } if (m.id !== id) return; if (m.type === 'batch') m.results.forEach((r) => files.add(r.file.split(/[\\/]/).pop())); if (m.type === 'done') done = m; }); const onEarly = (m) => { if (m.id !== id) return; if (m.type === 'batch') m.results.forEach((r) => files.add(r.file.split(/[\\/]/).pop())); if (m.type === 'done') done = m; };
+    id = await window.textmason.invoke('search:start', { query: 'OrderService', isRegex: false, matchCase: true, wholeWord: true, folders: [FX], include: ['*.java'], excludeGlobs: [] }); early.splice(0).forEach(onEarly);
     await until(() => done, 10000); off(); return done && done.count >= 4 && files.has('OrderController.java') && files.has('OrderService.java') || { done, files: [...files] };
   });
   await check('FR-C01/C02 compare with saved', async () => { const d = await wb.openAndShow(P('README.md')); d.model.pushEditOperations([], [{ range: d.model.getFullModelRange(), text: '# Changed\n' }], () => null); await run('compare.withSaved'); await sleep(800); const ok = doc()?.kind === 'diff' && !!wb.activeGroup().customHost.querySelector('.monaco-diff-editor'); await run('file.close'); d.model.undo(); return ok || doc()?.kind; });

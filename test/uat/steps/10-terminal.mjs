@@ -1,6 +1,7 @@
 // UAT: integrated terminal (xterm.js on node-pty): real keystrokes, interactive programs, resize, links, kill.
 // The default shell is bash/zsh on Linux and macOS and PowerShell on Windows, so the typed commands come in both dialects.
 export default async ({ api, step, R, key, type, click, sleep, until, FX, CTRL, WIN, path }) => {
+  const CLIP = process.platform === 'darwin' ? ['cmd'] : ['ctrl', 'shift']; // terminal copy/paste: Cmd+C/V on macOS
   const sh = WIN
     ? { calc: 'echo uat-$(6*7)', read: '$x = Read-Host; echo "got:$x"', sleep: 'Start-Sleep 30', paste: 'echo pasted-$(2+3)', size: '"$($Host.UI.RawUI.WindowSize.Height) $($Host.UI.RawUI.WindowSize.Width)"', background: 'Start-Job { Start-Sleep 300 } | Out-Null; echo bg-started' }
     : { calc: 'echo uat-$((6*7))', read: 'read x; echo got:$x', sleep: 'sleep 30', paste: 'echo pasted-$((2+3))', size: 'stty size', background: 'sleep 300 & echo bg-started' };
@@ -36,12 +37,12 @@ export default async ({ api, step, R, key, type, click, sleep, until, FX, CTRL, 
 
   await step('Terminal: Ctrl+Shift+V pastes the clipboard, Ctrl+Shift+C copies the selection', async () => {
     await R(`await window.textmason.invoke("clipboard:write", ${JSON.stringify(sh.paste)}); return true`);
-    await focusTerm(); await key('V', ['ctrl', 'shift']); await sleep(200); await key('Enter');
+    await focusTerm(); await key('V', CLIP); await sleep(200); await key('Enter');
     const pasted = await seen('pasted-5');
     await type('clear; echo copy-me-77\n'); await seen('\ncopy-me-77');
     await R('await window.textmason.invoke("clipboard:write", "-"); return true');
     const pt = await charPoint('copy-me-77', 2, true); await click(pt.x, pt.y, [], 2); await sleep(200); // double-click selects the word
-    await key('C', ['ctrl', 'shift']); await sleep(300);
+    await key('C', CLIP); await sleep(300);
     const copied = await R('return window.textmason.invoke("clipboard:read")');
     return (pasted && copied === 'copy-me-77') || { pasted, copied };
   });

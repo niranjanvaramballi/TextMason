@@ -26,8 +26,10 @@ function xtermTheme() {
   PALETTES[kind].forEach((c, i) => { theme[(i < 8 ? '' : 'bright') + (i < 8 ? ANSI[i] : ANSI[i - 8][0].toUpperCase() + ANSI[i - 8].slice(1))] = c; });
   return theme;
 }
-const PTY_IO = { prefix: 'p', write: (id, d) => invoke('pty:write', id, d), resize: (id, c, r) => invoke('pty:resize', id, c, r), kill: (id) => invoke('pty:kill', id), ack: (id, n) => invoke('pty:ack', id, n) };
-const REMOTE_IO = { prefix: 'r', write: (id, d) => invoke('remote:shellWrite', id, d), resize: (id, c, r) => invoke('remote:shellResize', id, c, r), kill: (id) => invoke('remote:shellKill', id), ack: (id, n) => invoke('remote:shellAck', id, n) };
+// Keystrokes must reach the shell in the order typed; separate invoke() calls are not ordered in every shell (Tauri).
+const ordered = (send) => { let last = Promise.resolve(); return (...a) => (last = last.then(() => send(...a)).catch(() => {})); };
+const PTY_IO = { prefix: 'p', write: ordered((id, d) => invoke('pty:write', id, d)), resize: (id, c, r) => invoke('pty:resize', id, c, r), kill: (id) => invoke('pty:kill', id), ack: (id, n) => invoke('pty:ack', id, n) };
+const REMOTE_IO = { prefix: 'r', write: ordered((id, d) => invoke('remote:shellWrite', id, d)), resize: (id, c, r) => invoke('remote:shellResize', id, c, r), kill: (id) => invoke('remote:shellKill', id), ack: (id, n) => invoke('remote:shellAck', id, n) };
 function xtermOptions() {
   const s = state.settings;
   return { fontFamily: s['editor.fontFamily'], fontSize: s['terminal.fontSize'] > 0 ? s['terminal.fontSize'] : Math.max(8, (s['editor.fontSize'] || 14) - 1), scrollback: Number.isInteger(s['terminal.scrollback']) && s['terminal.scrollback'] >= 0 ? s['terminal.scrollback'] : 5000 };

@@ -28,9 +28,41 @@ export function validateJson(text) {
     const m = /position (\d+)/.exec(e.message); const lc = /line (\d+) column (\d+)/.exec(e.message);
     let line = 1; let column = 1;
     if (lc) { line = Number(lc[1]); column = Number(lc[2]); } else if (m) ({ line, column } = posToLineCol(text, Number(m[1])));
-    else ({ line, column } = posToLineCol(text, text.length));
+    else ({ line, column } = posToLineCol(text, jsonErrorOffset(text)));
     return { ok: false, line, column, message: e.message.replace(/^JSON\.parse: /, '') };
   }
+}
+
+/** Offset of the first JSON syntax error. WebKit's JSON.parse (macOS, Linux web views) names no position, so scan for it. */
+export function jsonErrorOffset(text) {
+  let i = 0;
+  const ws = () => { while (i < text.length && ' \t\n\r'.includes(text[i])) i++; };
+  const fail = () => { throw i; };
+  const lit = (w) => { if (text.startsWith(w, i)) i += w.length; else fail(); };
+  const str = () => {
+    i++;
+    while (i < text.length && text[i] !== '"') {
+      if (text[i] === '\\') { i++; if (text[i] === 'u') { if (!/^[0-9a-fA-F]{4}$/.test(text.slice(i + 1, i + 5))) fail(); i += 4; } else if (!'"\\/bfnrt'.includes(text[i] ?? 'x')) fail(); } else if (text.charCodeAt(i) < 0x20) fail();
+      i++;
+    }
+    if (text[i] !== '"') fail(); i++;
+  };
+  const num = () => { const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(text.slice(i)); if (!m) fail(); i += m[0].length; };
+  const value = () => {
+    ws(); const c = text[i];
+    if (c === '{') {
+      i++; ws(); if (text[i] === '}') { i++; return; }
+      for (;;) { ws(); if (text[i] !== '"') fail(); str(); ws(); if (text[i] !== ':') fail(); i++; value(); ws(); if (text[i] === ',') { i++; continue; } if (text[i] === '}') { i++; return; } fail(); }
+    }
+    if (c === '[') {
+      i++; ws(); if (text[i] === ']') { i++; return; }
+      for (;;) { value(); ws(); if (text[i] === ',') { i++; continue; } if (text[i] === ']') { i++; return; } fail(); }
+    }
+    if (c === '"') return str();
+    if (c === 't') return lit('true'); if (c === 'f') return lit('false'); if (c === 'n') return lit('null');
+    return num();
+  };
+  try { value(); ws(); return i < text.length ? i : text.length; } catch (at) { return Math.min(at, text.length); }
 }
 function posToLineCol(text, pos) { const before = text.slice(0, pos).split(/\r\n|\r|\n/); return { line: before.length, column: before[before.length - 1].length + 1 }; }
 

@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { zip, portableEntries, readme } from '../scripts/portable-zip.mjs';
-import { toFunctionBody, verdict } from './uat/run-tauri.mjs';
+import { toFunctionBody, verdict, macKey } from './uat/run-tauri.mjs';
 import { findMarkers, MARKERS } from '../scripts/no-test-hooks.mjs';
 
 /** Independent reader: walks the central directory and inflates every entry, checking sizes and CRCs. */
@@ -80,4 +80,12 @@ test('verdict: passes only when every step passed or was skipped and the page lo
 test('release check finds the UAT driver markers in a binary and nothing in a clean one', () => {
   assert.deepEqual(findMarkers(Buffer.concat([Buffer.alloc(64), Buffer.from('xxTEXTMASON_UATyy'), Buffer.from('tm_uat_reply')])), MARKERS);
   assert.deepEqual(findMarkers(Buffer.from('TEXTMASON_USER tm_invoke')), []);
+});
+
+test('PC document keys become their Mac equivalents only on macOS', () => {
+  assert.equal(macKey('Home', ['cmd'], 'darwin'), 'Up');
+  assert.equal(macKey('End', ['cmd', 'shift'], 'darwin'), 'Down');
+  assert.equal(macKey('Home', [], 'darwin'), 'Home');
+  assert.equal(macKey('Home', ['ctrl'], 'linux'), 'Home');
+  assert.equal(macKey('A', ['cmd'], 'darwin'), 'A');
 });

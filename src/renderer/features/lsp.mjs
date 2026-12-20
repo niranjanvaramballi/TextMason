@@ -34,7 +34,14 @@ const can = (s, cap, method) => !!(s.capabilities?.[cap] || (method && s.registr
 /** True when a ready language server provides `cap` for this model (used by Java navigation to defer to jdtls). */
 export const lspHandles = (model, cap) => { const r = serverFor(model); return !!r && can(r.server, cap); };
 
+// Document changes must reach the server in order and before any request about the new text. Separate invoke() calls
+// are not ordered by every shell (Tauri runs them concurrently), so changes are sent one after another and requests
+// wait for the changes queued before them.
+let changes = Promise.resolve();
+const sendChange = (params) => (changes = changes.then(() => invoke('lsp:change', params)).catch(() => {}));
+
 async function request(model, method, params, token) {
+  await changes;
   const r = serverFor(model); if (!r) return null;
   const id = ++tokenSeq;
   const sub = token?.onCancellationRequested(() => invoke('lsp:cancel', id).catch(() => {}));
@@ -57,7 +64,7 @@ async function openDoc(d) {
   const sub = prev?.model === model ? prev.sub : model.onDidChangeLanguage(() => openDoc(d));
   if (prev && prev.model !== model) prev.sub.dispose();
   tracked.set(d.id, { path: d.path, key: info.key, model, sub });
-  if (model.getVersionId() !== version) invoke('lsp:change', { path: d.path, version: model.getVersionId(), changes: [{ text: model.getValue() }] }); // typed while opening
+  if (model.getVersionId() !== version) sendChange({ path: d.path, version: model.getVersionId(), changes: [{ text: model.getValue() }] }); // typed while opening
   onState(info); setMarkers(d.path);
 }
 function closeDoc(d) {
@@ -68,7 +75,7 @@ function closeDoc(d) {
 }
 function onChange(d, e) {
   const t = tracked.get(d.id); if (!t || !e?.changes?.length) return;
-  invoke('lsp:change', { path: t.path, version: e.versionId, changes: e.changes.map((c) => ({ range: L.toLspRange(c.range), text: c.text })) }).catch(() => {});
+  sendChange({ path: t.path, version: e.versionId, changes: e.changes.map((c) => ({ range: L.toLspRange(c.range), text: c.text })) });
 }
 
 // ------------------------------------------------------------------ events from the main process

@@ -73,7 +73,7 @@ async function mountLarge({ doc, group, host, position, seq }) {
     info = await invoke('large:open', doc.path);
     if (info.type === 'error') { if (group.mountSeq === seq) host.append(el('div', { class: 'pad' }, 'Cannot open: ' + info.message)); return; }
     if (!wb.docs.has(doc.id)) { invoke('large:close', info.doc); return; } // closed while opening
-    doc.largeInfo = info; doc.largeId = info.doc;
+    doc.largeInfo = info; doc.largeId = info.doc; if (earlyIndexed.has(info.doc)) { doc.largeLines = earlyIndexed.get(info.doc); earlyIndexed.delete(info.doc); }
   }
   if (group.mountSeq !== seq || group.active !== doc.id) return; // the user moved on while we were opening
   const progress = el('div', { class: 'progress', style: { width: '0%' } });
@@ -127,8 +127,14 @@ async function mountPreview({ doc, group, host }) {
   group.custom = { dispose() { offs.forEach((o) => o()); } };
 }
 
+const earlyIndexed = new Map();
 export function installCustomEditors() {
-  on('large:event', (m) => { if (m.type === 'indexed') for (const d of wb.docs.values()) if (d.largeId === m.id) d.largeLines = m.lines; });
+  // Indexing can finish before invoke('large:open') returns the id; remember results for ids no document has yet.
+  on('large:event', (m) => {
+    if (m.type !== 'indexed') return;
+    let known = false; for (const d of wb.docs.values()) if (d.largeId === m.id) { d.largeLines = m.lines; known = true; }
+    if (!known) { earlyIndexed.set(m.id, m.lines); if (earlyIndexed.size > 16) earlyIndexed.delete(earlyIndexed.keys().next().value); }
+  });
   emitter.on('custom:mount', (ctx) => {
     const k = ctx.doc.kind;
     if (k === 'hex') mountHex(ctx); else if (k === 'large') mountLarge(ctx); else if (k === 'preview') mountPreview(ctx);
