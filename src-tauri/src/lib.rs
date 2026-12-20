@@ -164,7 +164,21 @@ fn create_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A process started with Ctrl+C disabled (some launchers and CI services do this) passes that on to every child, and
+/// then Ctrl+C in the integrated terminal cannot stop a running command. Re-enable it so terminals inherit normal handling.
+#[cfg(windows)]
+fn enable_ctrl_c_for_children() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    // SAFETY: a documented Win32 call with a null handler; it only changes this process's Ctrl+C flag.
+    unsafe { SetConsoleCtrlHandler(None, 0); }
+}
+
 pub fn run() {
+    #[cfg(windows)]
+    enable_ctrl_c_for_children();
     let env: std::collections::HashMap<String, String> = std::env::vars().collect();
     if test_hooks_enabled(&env) { init_test_hooks(&env); }
     let mut b = tauri::Builder::default();

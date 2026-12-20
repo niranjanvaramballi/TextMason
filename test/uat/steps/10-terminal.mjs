@@ -58,9 +58,11 @@ export default async ({ api, step, R, key, type, click, sleep, until, FX, CTRL, 
 
   await step('Terminal: clicking file:line output opens the file at that line', async () => {
     // sendInputEvent typing reaches xterm lower-cased, so the target file has a lower-case name
-    const dir = FX + '-term'; const file = path.join(dir, 'term-link.txt');
+    // Windows: shells report no working directory (no /proc, PowerShell sends no OSC 7), so links resolve against the
+    // folder the terminal started in; the file goes there instead of into a folder reached with cd.
+    const dir = WIN ? FX : FX + '-term'; const file = path.join(dir, 'term-link.txt');
     await R(`await window.textmason.invoke('fs:mkdir', ${JSON.stringify(dir)}); await window.textmason.invoke('fs:write', ${JSON.stringify(file)}, 'one\\ntwo\\nthree words\\n'); return true`);
-    await focusTerm(); await type(`cd "${dir}"; clear; echo "see term-link.txt:3:6 here"\n`); await seen('see term-link.txt:3:6 here');
+    await focusTerm(); await type(`${WIN ? '' : `cd "${dir}"; `}clear; echo "see term-link.txt:3:6 here"\n`); await seen('see term-link.txt:3:6 here');
     const pt = await charPoint('term-link.txt:3:6', 4);
     await api.move(pt.x - 6, pt.y); await api.move(pt.x, pt.y); await sleep(400); await click(pt.x, pt.y); // hover registers the link, click activates it
     const opened = await until(`return wb.activeDoc()?.path === ${JSON.stringify(file)}`, 5000);

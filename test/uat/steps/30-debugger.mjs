@@ -71,5 +71,6 @@ export default async ({ step, R, key, type, click, sleep, until, J, fs, path }) 
   });
 
   await R(`${DBG} await registry.run('debug.removeAllBreakpoints'); return true`);
-  fs.rmSync(J('.textmason'), { recursive: true, force: true }); fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  // Windows keeps a folder busy until the debugged Python has fully exited
+  for (const d of [J('.textmason'), path.dirname(file)]) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.log(`cleanup: ${e.message}`); } }
 };
