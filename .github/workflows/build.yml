@@ -60,8 +60,6 @@ jobs:
   uat:
     needs: test
     timeout-minutes: 60
-    # not yet a gate: the suite is still being ported to the Rust app; results are uploaded either way
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +117,7 @@ jobs:
           path: reports/uat-shots
           if-no-files-found: ignore
   package:
-    needs: test
+    needs: [test, uat]
     strategy:
       fail-fast: false
       matrix:
