@@ -87,9 +87,10 @@ const api = {
   // calls in order, so there it is one character per round trip, at human speed.
   type: async (text) => {
     const terminal = await exec('!!document.activeElement?.classList.contains("xterm-helper-textarea")');
-    for (const part of text.split(/(\n)/)) {
+    // In editors the Enter goes in the same call too, so no word suggestion can pop up and be accepted between lines.
+    if (!terminal) await exec(`window.__uat.type(${JSON.stringify(text)})`);
+    else for (const part of text.split(/(\n)/)) {
       if (part === '\n') await api.key('Enter');
-      else if (!terminal) { if (part) await exec(`window.__uat.type(${JSON.stringify(part)})`); }
       else for (const ch of part) { await exec(`window.__uat.type(${JSON.stringify(ch)})`); await sleep(8); }
     }
     await sleep(60);

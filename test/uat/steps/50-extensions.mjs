@@ -97,6 +97,7 @@ export default async ({ step, R, key, type, sleep, until, J, CTRL, text, closeAl
     const empty = await until('return (await window.textmason.invoke("ext:list")).length === 0');
     const dir = path.join(process.env.TEXTMASON_USER_DATA || '', 'extensions');
     const folders = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !f.startsWith('.') && f !== 'extensions.json') : [];
+    await until('return /No extensions installed/.test(document.getElementById("sidebar-body").innerText)'); // the view redraws after the list event
     const body = await R('return document.getElementById("sidebar-body").innerText');
     await closeAll();
     return (empty && folders.length === 0 && /No extensions installed/.test(body)) || { empty, folders, body: body.slice(0, 200) };

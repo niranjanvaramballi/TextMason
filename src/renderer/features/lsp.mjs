@@ -65,7 +65,9 @@ async function openDoc(d) {
   if (prev && prev.model !== model) prev.sub.dispose();
   tracked.set(d.id, { path: d.path, key: info.key, model, sub });
   if (model.getVersionId() !== version) sendChange({ path: d.path, version: model.getVersionId(), changes: [{ text: model.getValue() }] }); // typed while opening
-  onState(info); setMarkers(d.path);
+  // The server may already have reported a newer state (ready) while lsp:open was returning: keep that one.
+  if (!servers.has(info.key)) onState(info); else { updateProviders(); updateStatus(); }
+  setMarkers(d.path);
 }
 function closeDoc(d) {
   const t = tracked.get(d.id);
