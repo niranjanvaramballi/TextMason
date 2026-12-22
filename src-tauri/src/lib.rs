@@ -1,5 +1,6 @@
 mod dispatch;
 mod menu;
+mod migrate;
 mod shell;
 #[cfg(feature = "uat")]
 mod uat;
@@ -204,6 +205,12 @@ pub fn run() {
             else if id != "recent:none" { host.emit("command", json!(id)); }
         })
         .setup(|app| {
+            // before anything reads settings; portable copies and test runs keep to their own folder
+            if test_user_data().is_none() && portable_dir().is_none() {
+                if let Ok(config) = app.path().config_dir() {
+                    migrate::from_electron(&config.join("TextMason"), &TauriHost(app.handle().clone()).user_data());
+                }
+            }
             let _rt = tauri::async_runtime::handle().inner().enter(); // the watcher spawns tokio tasks
             tm_files::start_watcher(std::sync::Arc::new(TauriHost(app.handle().clone())));
             create_window(app)?;

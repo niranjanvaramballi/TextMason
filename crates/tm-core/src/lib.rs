@@ -140,6 +140,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn file_times_survive_json_exactly() {
+        for i in 0..2000 {
+            let t = 1_766_000_000_000.0_f64 + f64::from(i) * 0.123_456_7;
+            let back: f64 = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            assert_eq!(t.to_bits(), back.to_bits());
+        }
+    }
+
+    #[test]
     fn args_accessors_report_readable_errors() {
         let v = [json!("a"), json!(7), json!(true), json!({"x": 1})];
         let a = Args(&v);

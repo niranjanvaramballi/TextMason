@@ -6,7 +6,7 @@ TextMason is a desktop code and text editor for Windows, macOS and Linux. It bri
 
 ![TextMason](docs/screens/01-editor-overview.png)
 
-Built with Electron and the Monaco editor (MIT). The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
+Built with Rust, Tauri and the Monaco editor (MIT). The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
 
 ---
 
@@ -86,6 +86,9 @@ sudo apt install ./TextMason_0.2.0_amd64.deb      # Debian, Ubuntu, Mint
 sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm   # Fedora, RHEL
 ```
 The package manager installs WebKitGTK if it is not already there.
+
+### Upgrading from 0.1.0
+The first time 0.2.0 starts, it copies your settings, unsaved files, backups, personal dictionary and trusted folders from 0.1.0. The old copies are left where they were, and nothing already set in 0.2.0 is overwritten. Extensions are not copied; install them again so you can confirm their permissions. The portable version always starts with its own settings.
 
 ### Optional: Node.js for extensions
 Extensions are written in JavaScript and need [Node.js](https://nodejs.org) 22.15 or newer. Everything else in TextMason works without it. If Node.js is installed somewhere unusual, set `node.path` in Settings.
