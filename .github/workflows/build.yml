@@ -188,7 +188,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: installers, merge-multiple: true }
+        with: { path: installers, pattern: 'installers-*', merge-multiple: true } # not the native test builds or UAT reports
       - name: Replace releases/ with this version's installers
         run: |
           v=$(node -p "require('./package.json').version")
@@ -210,7 +210,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { path: installers, merge-multiple: true }
+        with: { path: installers, pattern: 'installers-*', merge-multiple: true } # not the native test builds or UAT reports
       - uses: softprops/action-gh-release@v2
         with:
           files: installers/**
