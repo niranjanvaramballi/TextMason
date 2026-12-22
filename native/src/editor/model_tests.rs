@@ -485,3 +485,171 @@ fn large_documents_edit_quickly() {
     e.undo();
     assert_eq!(e.len_chars(), big.chars().count());
 }
+
+#[test]
+fn a_save_that_started_before_the_last_keystroke_leaves_it_unsaved() {
+    let mut e = m("");
+    e.type_text("a");
+    let saving = e.version();
+    e.type_text("b");
+    e.mark_saved_version(saving);
+    assert!(e.is_dirty(), "'b' joined the undo step of 'a' but is not on disk");
+    e.mark_saved_version(e.version());
+    assert!(!e.is_dirty());
+    e.undo();
+    assert!(e.is_dirty());
+    e.redo();
+    assert!(!e.is_dirty());
+}
+
+#[test]
+fn undoing_to_a_dropped_step_is_not_the_saved_text() {
+    let mut e = m("");
+    for _ in 0..5_001 {
+        e.type_text("\n");
+    }
+    while e.undo() {}
+    assert_eq!(e.text(), "\n");
+    assert!(e.is_dirty(), "the first step can no longer be undone, so this is not the text on disk");
+}
+
+#[test]
+fn moving_lines_keeps_the_selection_on_them() {
+    let mut e = at("one\nt|wo\nthree\nfour");
+    e.move_lines(false);
+    assert_eq!(show(&e), "t|wo\none\nthree\nfour");
+    e.move_lines(false);
+    assert_eq!(show(&e), "t|wo\none\nthree\nfour", "already at the top");
+    e.move_lines(true);
+    e.move_lines(true);
+    e.move_lines(true);
+    assert_eq!(show(&e), "one\nthree\nfour\nt|wo");
+    e.move_lines(true);
+    assert_eq!(show(&e), "one\nthree\nfour\nt|wo");
+    e.undo();
+    assert_eq!(e.text(), "one\nthree\ntwo\nfour");
+    let mut e = at("a\n[b\nc\n]d\ne");
+    e.move_lines(true);
+    assert_eq!(show(&e), "a\nd\n[b\nc\n]e", "a selection that ends at the start of a line does not include that line");
+    let mut e = at("a\n|b\nc\n|d");
+    e.move_lines(false);
+    assert_eq!(show(&e), "|b\na\n|d\nc");
+}
+
+#[test]
+fn copying_lines() {
+    let mut e = at("o|ne\ntwo");
+    e.copy_lines(true);
+    assert_eq!(show(&e), "one\no|ne\ntwo");
+    e.copy_lines(false);
+    assert_eq!(show(&e), "one\no|ne\none\ntwo");
+    let mut e = at("a\nb|");
+    e.copy_lines(false);
+    assert_eq!(show(&e), "a\nb|\nb");
+    e.copy_lines(true);
+    assert_eq!(show(&e), "a\nb\nb|\nb");
+}
+
+#[test]
+fn comments_toggle() {
+    let slashes = CommentStyle::for_file("a.rs").unwrap();
+    let mut e = at("  [a\n\n    b]\nc");
+    e.toggle_comment(slashes);
+    assert_eq!(e.text(), "  // a\n\n  //   b\nc");
+    e.toggle_comment(slashes);
+    assert_eq!(e.text(), "  a\n\n    b\nc");
+    let mut e = at("[// a\nb]");
+    e.toggle_comment(slashes);
+    assert_eq!(e.text(), "// // a\n// b", "mixed lines are all commented");
+    let mut e = at("//x|");
+    e.toggle_comment(slashes);
+    assert_eq!(show(&e), "x|");
+    let mut e = at("|");
+    e.toggle_comment(slashes);
+    assert_eq!(show(&e), "// |");
+    let html = CommentStyle::for_file("C:\\w\\index.HTML").unwrap();
+    let mut e = at(" <b>é</b>|");
+    e.toggle_comment(html);
+    assert_eq!(e.text(), " <!-- <b>é</b> -->");
+    e.toggle_comment(html);
+    assert_eq!(e.text(), " <b>é</b>");
+    let mut e = at("<!-- -->|");
+    e.toggle_comment(html);
+    assert_eq!(e.text(), "");
+    for (f, open) in [("Makefile", "#"), (".gitignore", "#"), ("q.sql", "--"), ("x.css", "/*"), ("run.bat", "rem")] {
+        assert_eq!(CommentStyle::for_file(f).unwrap().open, open, "{f}");
+    }
+    assert!(CommentStyle::for_file("notes.txt").is_none());
+}
+
+#[test]
+fn brackets_match_in_both_directions() {
+    let e = m("f(a[1], \")\") {x}");
+    let string = |b: usize| (8..11).contains(&b);
+    assert_eq!(e.matching_bracket(1, string), Some((1, 11)));
+    assert_eq!(e.matching_bracket(2, string), Some((1, 11)), "after the bracket");
+    assert_eq!(e.matching_bracket(12, string), Some((11, 1)));
+    assert_eq!(e.matching_bracket(5, string), Some((5, 3)));
+    assert_eq!(e.matching_bracket(9, string), None, "inside the string");
+    assert_eq!(e.matching_bracket(0, string), None);
+    assert_eq!(m("((").matching_bracket(0, |_| false), None);
+    assert_eq!(m("))").matching_bracket(1, |_| false), None);
+    assert_eq!(m("").matching_bracket(0, |_| false), None);
+}
+
+#[test]
+fn a_reload_changes_only_the_lines_that_differ() {
+    let mut e = at("a\nb\nc|c\nd\n");
+    e.replace_all_text("new\na\nb\ncc\nD\n");
+    assert_eq!(show(&e), "new\na\nb\nc|c\nD\n");
+    let c = e.take_changes();
+    assert_eq!(c.len(), 2, "{c:?}");
+    assert_eq!((c[0].start, c[0].end, c[0].text.as_str(), c[0].leading), ((3, 0), (4, 0), "D\n", true));
+    let v = e.version();
+    e.replace_all_text("new\r\na\r\nb\r\ncc\r\nD\r\n");
+    assert_eq!(e.version(), v, "the same text is no change");
+}
+
+#[test]
+fn positions_in_utf16() {
+    let e = m("a😀b\nü");
+    assert_eq!((e.utf16_pos(2), e.utf16_pos(4), e.utf16_pos(99)), ((0, 3), (1, 0), (1, 1)));
+    assert_eq!((e.pos_from_utf16(0, 3), e.pos_from_utf16(0, 99), e.pos_from_utf16(1, 1), e.pos_from_utf16(9, 0)), (2, 3, 5, 5));
+}
+
+#[test]
+fn completions_replace_the_word_at_every_matching_caret() {
+    let mut e = at("pr|\npr|\nxx|");
+    e.set_selections(e.selections().to_vec(), 0);
+    e.complete(2, 0, "print()", 6..6);
+    assert_eq!(show(&e), "print(|)\nprint(|)\nxx|");
+    e.undo();
+    assert_eq!(show(&e), "pr|\npr|\nxx|");
+    let mut e = at("a|bc");
+    e.complete(1, 2, "xyz", 1..2);
+    assert_eq!(show(&e), "x[y]z");
+}
+
+#[test]
+fn server_edits_apply_together() {
+    let mut e = at("a\nb|");
+    e.apply_edits(vec![(0..0, "use x;\r\n".into()), (0..1, "A".into()), (0..1, "overlaps".into())]);
+    assert_eq!(show(&e), "use x;\nA\nb|");
+}
+
+#[test]
+fn tidying_before_a_save() {
+    let mut e = at("a  \n\t\n b |x\t \nend|");
+    e.tidy(true, true);
+    assert_eq!(show(&e), "a\n\n b |x\nend|\n");
+    let v = e.version();
+    e.tidy(true, true);
+    assert_eq!(e.version(), v, "nothing left to do");
+    e.undo();
+    assert_eq!(e.text(), "a  \n\t\n b x\t \nend");
+    for (text, trim, newline, want) in [("a ", false, true, "a \n"), ("a ", true, true, "a\n"), ("a\n  ", true, true, "a\n"), ("", true, true, ""), ("a\n", false, true, "a\n"), ("a ", false, false, "a ")] {
+        let mut e = m(text);
+        e.tidy(trim, newline);
+        assert_eq!(e.text(), want, "{text:?} {trim} {newline}");
+    }
+}

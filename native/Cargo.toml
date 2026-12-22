@@ -18,9 +18,27 @@ path = "../crates/tm-dap/src/bin/fake_dap_adapter.rs"
 required-features = ["test-support"]
 test = false
 
+# ---- language server tests: a scripted server, built only for tests/language_server.rs
+[[bin]]
+name = "native-fake-lsp"
+path = "tests/support/fake_lsp.rs"
+required-features = ["test-support"]
+test = false
+
 [features]
 # Headless UI tests use GPUI's test platform; only `cargo test --features test-support` enables it.
 test-support = ["gpui/test-support", "gpui_platform/test-support"]
+
+# ---- Remote tests: tm-remote's own test servers (SSH/SFTP and FTP on 127.0.0.1); versions as in crates/tm-remote
+[dev-dependencies]
+libunftp = { version = "0.27", default-features = false, features = ["ring"] }
+unftp-sbe-fs = "0.4"
+unftp-core = "0.1"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-dh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4"
+rand = "0.10"
+async-trait = "0.1"
 
 [dependencies]
 tm-core.workspace = true

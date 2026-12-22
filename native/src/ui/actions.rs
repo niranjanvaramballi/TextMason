@@ -4,6 +4,7 @@
 use super::workbench::Workbench;
 use crate::editor::Motion;
 use crate::state::{EditCmd, FindToggle};
+use crate::view::FoldCmd;
 use gpui::{Action, App, Context, Div, InteractiveElement, KeyBinding, KeyBindingContextPredicate, Window};
 use std::rc::Rc;
 
@@ -121,6 +122,53 @@ commands! {
     GitCheckout, "Git: Switch Branch…", [], |w, _win, cx| w.git_switch_branch(cx);
     GitCreateBranch, "Git: Create Branch…", [], |w, _win, cx| w.git_create_branch(cx);
     GitLocate, "Git: Locate Git…", [], |w, _win, cx| w.git_locate(cx);
+    // ---- Explorer and encodings (ui::explorer_view, ui::lifecycle)
+    FocusExplorer, "View: Show Explorer", ["secondary-shift-e"], |w, _win, cx| w.focus_explorer(cx);
+    ExplorerNewFile, "Explorer: New File…", [], |w, _win, cx| w.new_entry(false, None, cx);
+    ExplorerNewFolder, "Explorer: New Folder…", [], |w, _win, cx| w.new_entry(true, None, cx);
+    ExplorerRename, "File: Rename…", ["f2"], |w, _win, cx| w.rename_entry(None, cx);
+    ExplorerRefresh, "Explorer: Refresh", [], |w, _win, cx| w.refresh_explorer(cx);
+    ReopenWithEncoding, "File: Reopen with Encoding…", [], |w, _win, cx| w.pick_encoding(false, cx);
+    SaveWithEncoding, "File: Save with Encoding…", [], |w, _win, cx| w.pick_encoding(true, cx);
+    // ---- word wrap, folding and line commands (crate::view, ui::editor_mouse)
+    ToggleWordWrap, "View: Toggle Word Wrap", ["alt-z"], |w, _win, cx| w.toggle_wrap(cx);
+    Fold, "Fold: Fold", ["pc:ctrl-shift-[", "pc:ctrl-{", "mac:cmd-alt-["], |w, _win, cx| w.fold(FoldCmd::Fold, cx);
+    Unfold, "Fold: Unfold", ["pc:ctrl-shift-]", "pc:ctrl-}", "mac:cmd-alt-]"], |w, _win, cx| w.fold(FoldCmd::Unfold, cx);
+    ToggleFold, "Fold: Toggle Fold", ["secondary-k secondary-l"], |w, _win, cx| w.fold(FoldCmd::Toggle, cx);
+    FoldAll, "Fold: Fold All", ["secondary-k secondary-0"], |w, _win, cx| w.fold(FoldCmd::FoldAll, cx);
+    UnfoldAll, "Fold: Unfold All", ["secondary-k secondary-j"], |w, _win, cx| w.fold(FoldCmd::UnfoldAll, cx);
+    ToggleComment, "Edit: Toggle Line Comment", ["secondary-/"], |w, _win, cx| w.edit(EditCmd::ToggleComment, cx);
+    MoveLineUp, "Selection: Move Line Up", ["alt-up"], |w, _win, cx| w.edit(EditCmd::MoveLines(false), cx);
+    MoveLineDown, "Selection: Move Line Down", ["alt-down"], |w, _win, cx| w.edit(EditCmd::MoveLines(true), cx);
+    CopyLineUp, "Selection: Copy Line Up", ["shift-alt-up"], |w, _win, cx| w.edit(EditCmd::CopyLines(false), cx);
+    CopyLineDown, "Selection: Copy Line Down", ["shift-alt-down"], |w, _win, cx| w.edit(EditCmd::CopyLines(true), cx);
+    GoToBracket, "Go: Go to Bracket", ["secondary-shift-\\", "secondary-|"], |w, _win, cx| w.edit(EditCmd::GoToBracket, cx);
+    // ---- language servers (ui::lsp_view)
+    TriggerCompletion, "Edit: Trigger Completion", ["ctrl-space"], |w, _win, cx| w.show_completion(None, cx);
+    ShowHover, "Go: Show Hover", ["secondary-k secondary-i"], |w, _win, cx| w.show_hover(cx);
+    GoToDefinition, "Go: Go to Definition", ["f12"], |w, _win, cx| w.go_to_definition(cx);
+    RestartLanguageServers, "Language Servers: Restart", [], |w, _win, cx| w.lsp_restart(cx);
+    // ---- Settings (ui::settings_view)
+    OpenSettings, "Preferences: Open Settings", ["secondary-,"], |w, _win, cx| w.show_settings(crate::settings::Page::Settings, cx);
+    OpenShortcuts, "Preferences: Keyboard Shortcuts", ["secondary-k secondary-s"], |w, _win, cx| w.show_settings(crate::settings::Page::Shortcuts, cx);
+    // ---- AI (ui::ai_view)
+    ShowAi, "AI: Open Chat", ["ctrl-shift-i"], |w, _win, cx| w.show_ai(cx);
+    AiExplainSelection, "AI: Explain Selection", [], |w, _win, cx| w.ai_explain_selection(cx);
+    AiSetKey, "AI: Set API Key", [], |w, _win, cx| w.ai_set_key(cx);
+    AiChooseModel, "AI: Choose Model", [], |w, _win, cx| w.ai_choose_model(cx);
+    AiNewChat, "AI: New Chat", [], |w, _win, cx| w.ai_new_chat(cx);
+    // ---- Remote (ui::remote_view)
+    ShowRemote, "View: Show Remote", [], |w, _win, cx| w.show_remote(cx);
+    RemoteConnect, "Remote: Connect to Server…", [], |w, _win, cx| { w.show_remote(cx); w.remote_new_connection(false, cx) };
+    RemoteSshTerminal, "Remote: Open SSH Terminal", [], |w, _win, cx| w.remote_open_ssh(cx);
+    RemoteAttachContainer, "Remote: Attach to Container", [], |w, _win, cx| w.remote_attach_container(cx);
+    // ---- Extensions (ui::extensions_view)
+    ShowExtensions, "Extensions: Show Extensions", ["secondary-shift-x"], |w, _win, cx| w.show_extensions(crate::extensions::Tab::Installed, cx);
+    BrowseMarketplace, "Extensions: Browse Marketplace", [], |w, _win, cx| w.show_extensions(crate::extensions::Tab::Marketplace, cx);
+    InstallExtensionFolder, "Extensions: Install from Folder…", [], |w, _win, cx| { w.show_extensions(crate::extensions::Tab::Installed, cx); w.ext_install_from_disk(true, cx) };
+    InstallExtensionZip, "Extensions: Install from .zip…", [], |w, _win, cx| { w.show_extensions(crate::extensions::Tab::Installed, cx); w.ext_install_from_disk(false, cx) };
+    ReloadExtensions, "Extensions: Reload Extensions", [], |w, _win, cx| w.ext_reload(cx);
+    OpenSettingsJson, "Preferences: Open Settings (JSON)", [], |w, _win, cx| w.open_settings_file(cx);
 }
 
 /// Resolve the `mac:` / `pc:` / `word-` shorthands; `None` when the binding is for the other platform.

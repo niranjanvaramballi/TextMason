@@ -51,8 +51,72 @@ impl Explorer {
         Some(t.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(r).to_string())
     }
 
+    /// Store a folder's listing; folders that are gone from it are forgotten with everything below them.
     pub fn set_children(&mut self, dir: &str, entries: Vec<Entry>) {
-        self.children.insert(dir.to_string(), entries);
+        let old = self.children.insert(dir.to_string(), entries).unwrap_or_default();
+        let kept: HashSet<&str> = self.children[dir].iter().filter(|e| e.is_dir).map(|e| e.path.as_str()).collect();
+        let gone: Vec<String> = old.into_iter().filter(|e| e.is_dir && !kept.contains(e.path.as_str())).map(|e| e.path).collect();
+        gone.iter().for_each(|g| self.forget(g));
+    }
+
+    /// Drop what is known about a folder and its subfolders (deleted, or no longer readable).
+    pub fn forget(&mut self, dir: &str) {
+        self.children.retain(|k, _| !is_inside(k, dir));
+        self.expanded.retain(|k| !is_inside(k, dir));
+    }
+
+    /// A folder or file moved: expanded folders and the selection move along.
+    pub fn renamed(&mut self, from: &str, to: &str) {
+        let moved = |k: &str| if is_inside(k, from) { format!("{to}{}", &k[from.len()..]) } else { k.to_string() };
+        self.expanded = self.expanded.iter().map(|k| moved(k)).collect();
+        self.selected = self.selected.as_deref().map(moved);
+        // listings hold full paths of their entries, so they are read again instead of rewritten
+        self.children.retain(|k, _| !is_inside(k, from));
+    }
+
+    /// The folders whose contents are on screen: the root and every expanded folder that can be seen.
+    pub fn shown_dirs(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.root.iter().cloned().collect();
+        out.extend(self.rows().into_iter().filter(|r| r.expanded).map(|r| r.entry.path));
+        out
+    }
+
+    pub fn expand(&mut self, dir: &str) {
+        if self.root.as_deref() != Some(dir) {
+            self.expanded.insert(dir.to_string());
+        }
+    }
+
+    pub fn collapse_all(&mut self) {
+        self.expanded.clear();
+    }
+
+    pub fn selected_row(&self) -> Option<Row> {
+        let sel = self.selected.as_deref()?;
+        self.rows().into_iter().find(|r| r.entry.path == sel)
+    }
+
+    /// Where a new file or folder goes: the selected folder, the folder of the selected file, or the root.
+    pub fn target_dir(&self) -> Option<String> {
+        match self.selected_row() {
+            Some(r) if r.entry.is_dir => Some(r.entry.path),
+            Some(r) => Some(parent_of(&r.entry.path)?.to_string()),
+            None => self.root.clone(),
+        }
+    }
+
+    /// Up / Down in the tree; returns the new row index.
+    pub fn move_selection(&mut self, down: bool) -> Option<usize> {
+        let rows = self.rows();
+        let last = rows.len().checked_sub(1)?;
+        let now = self.selected.as_deref().and_then(|s| rows.iter().position(|r| r.entry.path == s));
+        let next = match now {
+            None => 0,
+            Some(i) if down => (i + 1).min(last),
+            Some(i) => i.saturating_sub(1),
+        };
+        self.selected = Some(rows[next].entry.path.clone());
+        Some(next)
     }
 
     /// Expand or collapse a folder; returns true when its children still have to be listed.
@@ -87,6 +151,31 @@ impl Explorer {
             }
         }
     }
+}
+
+/// Keys in the tree that need the file service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExplorerAct {
+    /// Enter, or Right on a closed folder.
+    Open,
+    Trash,
+}
+
+/// `path` is `dir` or something below it.
+pub fn is_inside(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|rest| rest.is_empty() || dir.ends_with(['/', '\\']) || rest.starts_with(['/', '\\']))
+}
+
+/// The folder part of a full path (`/a` is in `/`, `C:\a` in `C:\`).
+pub fn parent_of(path: &str) -> Option<&str> {
+    let i = path.rfind(['/', '\\'])?;
+    let root = i == 0 || path[..i].ends_with(':');
+    Some(&path[..if root { i + 1 } else { i }])
+}
+
+/// `path` as seen from `root`, for the clipboard.
+pub fn relative<'a>(path: &'a str, root: &str) -> &'a str {
+    if is_inside(path, root) { path[root.len()..].trim_start_matches(['/', '\\']) } else { path }
 }
 
 /// Which tab becomes active after closing tab `closed` (of `len`, before removal) while `active` was active.
@@ -159,6 +248,47 @@ mod tests {
         assert_eq!(x.root_name().as_deref(), Some("/"));
         x.set_root("C:\\".into(), vec![]);
         assert_eq!(x.root_name().as_deref(), Some("C:"));
+    }
+
+    #[test]
+    fn paths_below_a_folder() {
+        assert!(is_inside("/r/a", "/r") && is_inside("/r", "/r") && is_inside("/a", "/") && is_inside("C:\\p\\x", "C:\\p"));
+        assert!(!is_inside("/rest", "/r") && !is_inside("/", "/r"));
+        assert_eq!((parent_of("/a/b"), parent_of("/a"), parent_of("C:\\a"), parent_of("C:\\a\\b"), parent_of("a")), (Some("/a"), Some("/"), Some("C:\\"), Some("C:\\a"), None));
+        assert_eq!((relative("/r/a/b", "/r"), relative("/x", "/r"), relative("/x/y", "/")), ("a/b", "/x", "x/y"));
+    }
+
+    #[test]
+    fn tree_follows_renames_deletes_and_the_keyboard() {
+        let mut x = Explorer::default();
+        assert_eq!((x.move_selection(true), x.target_dir()), (None, None));
+        x.set_root("/r".into(), vec![e("a", "/r/a", true), e("f", "/r/f", false)]);
+        assert_eq!(x.target_dir().as_deref(), Some("/r"));
+        x.toggle("/r/a");
+        x.set_children("/r/a", vec![e("b", "/r/a/b", true), e("g", "/r/a/g", false)]);
+        x.expand("/r/a/b");
+        x.set_children("/r/a/b", vec![]);
+        assert_eq!(x.shown_dirs(), ["/r", "/r/a", "/r/a/b"]);
+        assert_eq!(x.target_dir().as_deref(), Some("/r/a"));
+        assert_eq!((x.move_selection(false), x.move_selection(true), x.move_selection(true)), (Some(0), Some(1), Some(2)));
+        assert_eq!((x.selected.as_deref(), x.target_dir().as_deref()), (Some("/r/a/g"), Some("/r/a")));
+        assert_eq!((x.move_selection(true), x.move_selection(true)), (Some(3), Some(3)));
+        assert_eq!(x.target_dir().as_deref(), Some("/r"));
+
+        x.selected = Some("/r/a/g".into());
+        x.renamed("/r/a", "/r/z");
+        assert_eq!(x.selected.as_deref(), Some("/r/z/g"));
+        assert!(x.is_expanded("/r/z") && x.is_expanded("/r/z/b") && !x.is_expanded("/r/a"));
+        x.set_children("/r", vec![e("z", "/r/z", true)]);
+        x.set_children("/r/z", vec![e("b", "/r/z/b", true)]);
+        assert_eq!(x.rows().len(), 2);
+        x.set_children("/r", vec![e("f", "/r/f", false)]);
+        assert!(!x.is_expanded("/r/z") && !x.is_expanded("/r/z/b"), "deleted folders are forgotten");
+        x.expand("/r");
+        assert!(!x.is_expanded("/r"), "the root is always open");
+        x.toggle("/r/q");
+        x.collapse_all();
+        assert_eq!(x.shown_dirs(), ["/r"]);
     }
 
     #[test]

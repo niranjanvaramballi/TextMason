@@ -6,10 +6,17 @@ use std::future::Future;
 use std::sync::Arc;
 use tm_core::{Host, Res};
 
+/// ---- tests only: answers some channels itself (services on in-memory key stores and local mock servers), `None`
+/// passes the call on to the real service.
+#[cfg(any(test, feature = "test-support"))]
+pub type Interceptor = Arc<dyn Fn(NativeHost, String, Vec<Value>) -> futures::future::BoxFuture<'static, Option<Res>> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Services {
     rt: Arc<tokio::runtime::Runtime>,
     host: NativeHost,
+    #[cfg(any(test, feature = "test-support"))]
+    interceptor: Option<Interceptor>,
 }
 
 impl Services {
@@ -21,7 +28,24 @@ impl Services {
             .thread_name("tm-service")
             .enable_all()
             .build()?;
-        Ok(Self { rt: Arc::new(rt), host })
+        Ok(Self {
+            rt: Arc::new(rt),
+            host,
+            #[cfg(any(test, feature = "test-support"))]
+            interceptor: None,
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_interceptor(mut self, f: Interceptor) -> Self {
+        self.interceptor = Some(f);
+        self
+    }
+
+    /// The service runtime, for starting mock servers in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn runtime(&self) -> &tokio::runtime::Runtime {
+        &self.rt
     }
 
     pub fn host(&self) -> &NativeHost {
@@ -37,7 +61,22 @@ impl Services {
     /// Call a channel on the service runtime; the returned future can be awaited from any executor (GPUI's included).
     pub fn call(&self, channel: &str, args: Vec<Value>) -> impl Future<Output = Res> + Send + 'static {
         let (host, channel) = (self.host.clone(), channel.to_string());
-        let task = self.rt.spawn(async move { route(&host, &channel, &args).await.unwrap_or_else(|| Err(format!("Channel not available: {channel}"))) });
+        // ---- a remote tab's path is an address: as a local path, fs:write would create folders named after it
+        let remote = channel == "fs:write" && args.first().and_then(Value::as_str).is_some_and(|p| crate::remote::parse_url(p).is_some());
+        #[cfg(any(test, feature = "test-support"))]
+        let interceptor = self.interceptor.clone();
+        let task = self.rt.spawn(async move {
+            if remote {
+                return Err("this file is on a remote server; save it with File: Save first".into());
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(f) = interceptor {
+                if let Some(r) = f(host.clone(), channel.clone(), args.clone()).await {
+                    return r;
+                }
+            }
+            route(&host, &channel, &args).await.unwrap_or_else(|| Err(format!("Channel not available: {channel}")))
+        });
         async move { task.await.unwrap_or_else(|e| Err(format!("Service task failed: {e}"))) }
     }
 
@@ -100,6 +139,9 @@ mod tests {
         let r = s.call_blocking("fs:read", vec![json!(p)]).unwrap();
         assert_eq!((r["text"].as_str(), r["eol"].as_str()), (Some("héllo\r\n"), Some("CRLF")));
         assert_eq!(s.call_blocking("nope:x", vec![]).unwrap_err(), "Channel not available: nope:x");
+        let remote = s.call_blocking("fs:write", vec![json!("sftp://me@h/srv/a.txt"), json!("x"), json!({})]);
+        assert!(remote.unwrap_err().contains("remote server"), "a remote address is never written as a local file");
+        assert!(!std::path::Path::new("sftp:").exists());
         assert!(s.host().user_data().is_dir());
         s.start();
     }

@@ -204,7 +204,24 @@ impl Syntax {
         let base = rope.line_to_byte(first);
         let end = if end_line >= rope.len_lines() { rope.len_bytes() } else { rope.line_to_byte(end_line) };
         let line_starts: Vec<usize> = (first..end_line).map(|l| rope.line_to_byte(l) - base).collect();
-        // per byte of the visible text: (token, length of the node that set it)
+        let paint = self.paint(tree, rope, base..end);
+        (0..n)
+            .map(|i| {
+                let a = line_starts[i];
+                let b = line_starts.get(i + 1).copied().unwrap_or(paint.len());
+                runs(&paint[a..b])
+            })
+            .collect()
+    }
+
+    /// Highlight spans of a piece of text, relative to its start. Used for parts of very long lines.
+    pub fn highlight_bytes(&self, rope: &Rope, bytes: Range<usize>) -> Vec<Span> {
+        self.tree.as_ref().map(|t| runs(&self.paint(t, rope, bytes))).unwrap_or_default()
+    }
+
+    /// Per byte: the token and the length of the node that set it; inner nodes win over the nodes around them.
+    fn paint(&self, tree: &Tree, rope: &Rope, bytes: Range<usize>) -> Vec<Option<(Token, usize)>> {
+        let (base, end) = (bytes.start, bytes.end.min(rope.len_bytes()).max(bytes.start));
         let mut paint: Vec<Option<(Token, usize)>> = vec![None; end - base];
         let mut cursor = QueryCursor::new();
         cursor.set_byte_range(base..end);
@@ -215,19 +232,20 @@ impl Syntax {
             let Some(tok) = self.config.tokens[cap.index as usize] else { continue };
             let r = cap.node.byte_range();
             let len = r.len();
-            for slot in &mut paint[r.start.max(base) - base..r.end.min(end).max(base) - base] {
+            for slot in &mut paint[r.start.clamp(base, end) - base..r.end.clamp(base, end) - base] {
                 if slot.is_none_or(|(_, l)| len < l) {
                     *slot = Some((tok, len));
                 }
             }
         }
-        (0..n)
-            .map(|i| {
-                let a = line_starts[i];
-                let b = line_starts.get(i + 1).copied().unwrap_or(paint.len());
-                runs(&paint[a..b])
-            })
-            .collect()
+        paint
+    }
+
+    /// Is this byte inside a string or a comment, where brackets are only text?
+    pub fn is_literal(&self, byte: usize) -> bool {
+        let Some(node) = self.tree.as_ref().and_then(|t| t.root_node().descendant_for_byte_range(byte, byte + 1)) else { return false };
+        let kind = node.kind();
+        ["string", "comment", "char", "template", "regex"].iter().any(|k| kind.contains(k)) && node.child_count() == 0 || kind.contains("comment")
     }
 }
 

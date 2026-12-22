@@ -11,6 +11,23 @@ pub mod search_view;
 pub mod scm_view;
 pub mod terminal_view;
 pub mod text_input;
+// ---- saving, closing and crash recovery
+pub mod lifecycle;
+pub mod explorer_view;
+pub mod lsp_view;
+pub mod editor_mouse;
+// ---- Settings, AI, Remote and Extensions views
+pub mod ai_view;
+pub mod dialog_view;
+pub mod extensions_view;
+pub mod features;
+pub mod remote_view;
+pub mod settings_view;
+pub mod text_field;
+#[cfg(all(test, feature = "test-support"))]
+mod testkit;
+#[cfg(all(test, feature = "test-support"))]
+mod feature_kit;
 
 use crate::host::NativeHost;
 use crate::services::Services;
@@ -25,6 +42,8 @@ pub fn run(args: Vec<PathBuf>) -> Result<(), String> {
     services.start();
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         cx.bind_keys(actions::key_bindings(cfg!(target_os = "macos"), cx));
+        // ---- language servers end with the app
+        cx.on_app_quit(|_| async { tm_lsp::kill_all() }).detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -43,6 +62,7 @@ pub fn run(args: Vec<PathBuf>) -> Result<(), String> {
             let wb = cx.new(|cx| Workbench::new(services, events, cx));
             window.focus(&wb.focus_handle(cx), cx);
             wb.update(cx, |wb, cx| {
+                wb.restore_unsaved(cx);
                 for a in args {
                     if a.is_dir() {
                         wb.open_folder(a, cx);

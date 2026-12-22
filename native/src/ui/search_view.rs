@@ -186,7 +186,6 @@ impl Workbench {
     }
 
     fn select_at(&mut self, line: usize, col16: usize, len16: usize) {
-        let half = self.state.viewport_lines as f32 / 2.0;
         let Some(d) = self.state.doc_mut() else { return };
         let m = &mut d.doc.model;
         let line = line.min(m.line_count().saturating_sub(1));
@@ -194,7 +193,10 @@ impl Workbench {
         let (a, b) = (char_col(&text, col16), char_col(&text, col16 + len16));
         let (start, end) = (m.pos(line, a), m.pos(line, b));
         m.set_selections(vec![Selection::new(start, end)], 0);
-        d.scroll_top = (line as f32 - half).max(0.0);
+        // ---- a folded region around the result is opened first, then rows can be counted (crate::view)
+        self.state.settle_carets(None);
+        let rows = self.state.viewport_lines;
+        self.state.doc_mut().into_iter().for_each(|d| d.center_line(line, rows));
         self.state.reveal_caret();
     }
 

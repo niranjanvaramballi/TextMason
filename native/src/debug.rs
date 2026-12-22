@@ -124,6 +124,26 @@ impl Breakpoints {
         key
     }
 
+    /// Move every breakpoint of a file to where `f` puts its (0-based) line; `None` removes it. Returns the file's key
+    /// when that changed anything.
+    pub fn move_lines(&mut self, path: &str, f: impl Fn(usize) -> Option<usize>) -> Option<String> {
+        let key = self.key(path);
+        let list = self.by_file.get_mut(&key)?;
+        let before: Vec<usize> = list.iter().map(|b| b.line).collect();
+        list.retain_mut(|b| match f(b.line - 1) {
+            Some(l) => {
+                b.line = l + 1;
+                true
+            }
+            None => false,
+        });
+        list.sort_by_key(|b| b.line);
+        list.dedup_by_key(|b| b.line);
+        let changed = !list.iter().map(|b| b.line).eq(before);
+        self.tidy(&key);
+        changed.then_some(key)
+    }
+
     /// Remove everything; returns the files whose lists must be sent (empty) to running sessions.
     pub fn clear(&mut self) -> Vec<String> {
         std::mem::take(&mut self.by_file).into_keys().collect()

@@ -224,7 +224,7 @@ impl Workbench {
         self.breakpoints_changed(&key, cx);
     }
 
-    fn breakpoints_changed(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn breakpoints_changed(&mut self, key: &str, cx: &mut Context<Self>) {
         let wire = self.state.debug.breakpoints.wire(key);
         self.debug_call(self.services.call("debug:setBreakpoints", vec![json!(key), wire]), cx);
         self.persist_debug(cx);
@@ -248,13 +248,17 @@ impl Workbench {
     }
 
     /// Save breakpoints, watches and filters. Saves run one at a time and an older one never overwrites a newer one.
-    fn persist_debug(&self, cx: &mut Context<Self>) {
-        static SAVES: OnceLock<futures::lock::Mutex<u64>> = OnceLock::new();
+    pub(super) fn persist_debug(&self, cx: &mut Context<Self>) {
+        // ---- one queue per settings folder: windows with different folders must not skip each other's saves
+        type Queues = std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::sync::Arc<futures::lock::Mutex<u64>>>>;
+        static SAVES: OnceLock<Queues> = OnceLock::new();
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
         let (svc, value) = (self.services.clone(), self.state.debug.to_store());
+        let folder = tm_core::Host::user_data(svc.host());
+        let queue = SAVES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(folder).or_default().clone();
         cx.background_spawn(async move {
-            let mut last = SAVES.get_or_init(Default::default).lock().await;
+            let mut last = queue.lock().await;
             if seq > *last {
                 let _ = svc.call("store:set", vec![json!("debug"), value]).await;
                 *last = seq;

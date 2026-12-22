@@ -16,6 +16,9 @@ pub enum Focus {
     Search(crate::search::SearchField),
     QuickOpen,
     Debug(crate::debug::DebugField),
+    // ---- the file tree (ui::explorer_view) and the question box (crate::prompt)
+    Explorer,
+    Prompt,
 }
 
 /// Keyboard commands that act on whichever text field has focus.
@@ -39,6 +42,11 @@ pub enum EditCmd {
     AddCaretBelow,
     DeleteLine,
     Escape,
+    // ---- line commands; `true` is down
+    MoveLines(bool),
+    CopyLines(bool),
+    ToggleComment,
+    GoToBracket,
 }
 
 pub struct OpenDoc {
@@ -77,6 +85,10 @@ pub enum Outcome {
     RunCommand(usize),
     /// Enter in a Find in Files, Go to File or Run and Debug field (handled by the view; see crate::fields).
     Act(crate::fields::Act),
+    /// A key in the file tree that needs the file service.
+    Explorer(workspace::ExplorerAct),
+    /// Enter in the question box.
+    Prompt,
 }
 
 pub struct State {
@@ -87,6 +99,8 @@ pub struct State {
     pub find: FindState,
     pub palette: PaletteState,
     pub theme: Theme,
+    /// Editor text size in pixels (`editor.fontSize`).
+    pub font_size: f32,
     pub sidebar: bool,
     pub status: Option<(String, bool)>,
     /// Lines that fit in the editor viewport (set by the view after layout); used for paging and auto-scroll.
@@ -97,6 +111,10 @@ pub struct State {
     pub search: crate::search::SearchState,
     pub quick_open: crate::quick_open::QuickOpen,
     pub debug: crate::debug::DebugState,
+    // ---- question box (crate::prompt)
+    pub prompt: Option<crate::prompt::PromptState>,
+    // ---- files whose breakpoints moved with the text and are not saved yet (crate::view)
+    pub moved_breakpoints: std::collections::BTreeSet<String>,
     command_titles: Vec<&'static str>,
     untitled: usize,
     next_id: u64,
@@ -112,6 +130,7 @@ impl State {
             find: FindState::default(),
             palette: PaletteState::default(),
             theme: Theme::dark(),
+            font_size: 14.0,
             sidebar: true,
             status: None,
             viewport_lines: 30,
@@ -120,6 +139,8 @@ impl State {
             search: Default::default(),
             quick_open: Default::default(),
             debug: crate::debug::DebugState { breakpoints: crate::debug::Breakpoints { windows: cfg!(windows), ..Default::default() }, ..Default::default() },
+            prompt: None,
+            moved_breakpoints: Default::default(),
             command_titles,
             untitled: 0,
             next_id: 0,
@@ -254,6 +275,8 @@ impl State {
             Focus::Palette => return self.edit_palette(cmd),
             Focus::Find | Focus::Replace => self.edit_find(cmd),
             Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => return self.edit_feature_field(cmd),
+            Focus::Explorer => return self.edit_explorer(cmd),
+            Focus::Prompt => return self.edit_prompt(cmd),
         }
         Outcome::Done
     }
@@ -274,11 +297,23 @@ impl State {
         }
         let page = self.viewport_lines.saturating_sub(1).max(1);
         let Some(d) = self.doc_mut() else { return };
-        let m = &mut d.doc.model;
+        let (comment, syntax) = (d.doc.comment_style(), d.doc.syntax.as_ref());
+        let (m, view) = (&mut d.doc.model, &d.doc.view);
         match cmd {
-            EditCmd::Move(Motion::PageUp(_), ext) => m.move_carets(Motion::PageUp(page), ext),
-            EditCmd::Move(Motion::PageDown(_), ext) => m.move_carets(Motion::PageDown(page), ext),
-            EditCmd::Move(motion, ext) => m.move_carets(motion, ext),
+            EditCmd::MoveLines(down) => m.move_lines(down),
+            EditCmd::CopyLines(down) => m.copy_lines(down),
+            EditCmd::ToggleComment => match comment {
+                Some(style) => m.toggle_comment(style),
+                None => return self.set_status("This kind of file has no comments", false),
+            },
+            EditCmd::GoToBracket => {
+                if let Some((_, partner)) = m.matching_bracket(m.primary().head, |b| syntax.is_some_and(|s| s.is_literal(b))) {
+                    m.set_caret(partner);
+                }
+            }
+            EditCmd::Move(Motion::PageUp(_), ext) => m.move_carets_on(view, Motion::PageUp(page), ext),
+            EditCmd::Move(Motion::PageDown(_), ext) => m.move_carets_on(view, Motion::PageDown(page), ext),
+            EditCmd::Move(motion, ext) => m.move_carets_on(view, motion, ext),
             EditCmd::Backspace => m.backspace(),
             EditCmd::Delete => m.delete_forward(),
             EditCmd::DeleteWordLeft => m.delete_word_left(),
@@ -301,6 +336,7 @@ impl State {
             EditCmd::Escape => {}
         }
         d.doc.sync_syntax();
+        self.settle_carets(if let EditCmd::Move(motion, ext) = cmd { Some((motion, ext)) } else { None });
         self.after_doc_edit();
     }
 
@@ -368,7 +404,8 @@ impl State {
             Focus::Find => Some(&self.find.query),
             Focus::Replace => Some(&self.find.replacement),
             Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => self.feature_field(),
-            Focus::Editor => None,
+            Focus::Prompt => self.prompt.as_ref().map(|p| &p.query),
+            Focus::Editor | Focus::Explorer => None,
         }
     }
 
@@ -378,7 +415,8 @@ impl State {
             Focus::Find => Some(&mut self.find.query),
             Focus::Replace => Some(&mut self.find.replacement),
             Focus::Search(_) | Focus::QuickOpen | Focus::Debug(_) => self.feature_field_mut(),
-            Focus::Editor => None,
+            Focus::Prompt => self.prompt.as_mut().map(|p| &mut p.query),
+            Focus::Editor | Focus::Explorer => None,
         }
     }
 
@@ -394,11 +432,21 @@ impl State {
                 self.find_from_caret();
             }
             Focus::QuickOpen => self.quick_open.refilter(),
+            Focus::Prompt => self.prompt.iter_mut().for_each(|p| p.refilter()),
             _ => {}
         }
     }
 
+    /// The active document was edited outside [`State::edit`] (a completion was accepted).
+    pub fn document_edited(&mut self) {
+        if let Some(d) = self.doc_mut() {
+            d.doc.sync_syntax();
+        }
+        self.after_doc_edit();
+    }
+
     fn after_doc_edit(&mut self) {
+        self.sync_breakpoints();
         if self.find.open {
             self.refresh_matches();
         }
@@ -528,19 +576,23 @@ impl State {
 
     // ---- scrolling
 
-    /// Scroll so the primary caret is visible, with a line of margin.
+    /// Scroll so the primary caret is visible, with a row of margin. A folded region around a caret is opened.
     pub fn reveal_caret(&mut self) {
+        self.settle_carets(None);
         let (lines, cols) = (self.viewport_lines.max(1) as f32, self.viewport_cols.max(1) as f32);
         let Some(d) = self.doc_mut() else { return };
         let head = d.doc.model.primary().head;
-        let (line, _) = d.doc.model.line_col(head);
-        let col = d.doc.model.display_col(head) as f32;
-        let line = line as f32;
-        if line < d.scroll_top {
-            d.scroll_top = line;
-        } else if line + 1.0 > d.scroll_top + lines - 1.0 {
-            d.scroll_top = (line + 2.0 - lines).max(0.0);
+        let row = d.doc.view.row_of(&d.doc.model, head).0 as f32;
+        if row < d.scroll_top {
+            d.scroll_top = row;
+        } else if row + 1.0 > d.scroll_top + lines - 1.0 {
+            d.scroll_top = (row + 2.0 - lines).max(0.0);
         }
+        if d.doc.view.wrap().is_some() {
+            d.scroll_left = 0.0;
+            return;
+        }
+        let col = d.doc.model.display_col(head) as f32;
         if col < d.scroll_left {
             d.scroll_left = (col - 4.0).max(0.0);
         } else if col > d.scroll_left + cols - 2.0 {
@@ -551,9 +603,9 @@ impl State {
     pub fn scroll_by(&mut self, lines: f32, cols: f32) {
         let vis = self.viewport_lines as f32;
         let Some(d) = self.doc_mut() else { return };
-        let max_top = (d.doc.model.line_count() as f32 - vis / 2.0).max(0.0);
+        let max_top = (d.doc.view.row_count(d.doc.model.rope()) as f32 - vis / 2.0).max(0.0);
         d.scroll_top = (d.scroll_top + lines).clamp(0.0, max_top);
-        d.scroll_left = (d.scroll_left + cols).max(0.0);
+        d.scroll_left = if d.doc.view.wrap().is_some() { 0.0 } else { (d.scroll_left + cols).max(0.0) };
     }
 }
 
@@ -565,6 +617,10 @@ pub enum SideView {
     Debug,
     // ---- Source Control (ui::scm_view)
     Git,
+    // ---- AI Assistant (ui::ai_view), Remote (ui::remote_view), Extensions (ui::extensions_view)
+    Ai,
+    Remote,
+    Extensions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,6 +9,9 @@ fn setup(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext,
     // the file service answers on its own tokio threads; the test executor must be allowed to wait for them
     cx.executor().allow_parking();
     let dir = tm_core::testing::temp_dir("native-ui");
+    // a language server that happens to be installed must not take part
+    std::fs::create_dir_all(dir.join("ud").join("User")).unwrap();
+    std::fs::write(dir.join("ud").join("User").join("settings.json"), r#"{"lsp.enabled": false}"#).unwrap();
     let (host, events) = NativeHost::with_user_data(dir.join("ud"));
     let services = Services::new(host).unwrap();
     cx.update(|cx| {

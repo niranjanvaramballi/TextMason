@@ -19,7 +19,9 @@ export default async ({ api, step, R, key, type, click, sleep, until, FX, CTRL, 
     await key('`', [CTRL]);
     const up = await until('return !!document.querySelector(".xterm-view.active .xterm-rows") && document.activeElement?.closest(".xterm")', 10000);
     const info = await R('return window.textmason.invoke("pty:info")');
-    await sleep(800); await type(sh.calc + '\n');
+    await sleep(800);
+    if (!WIN) await type("PS1='$ '\n"); // CI machines can have names long enough to wrap the prompt and split the text looked for
+    await type(sh.calc + '\n');
     return (up && info.available && await seen('uat-42')) || { up, info, screen: await screen() };
   });
 

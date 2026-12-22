@@ -1,6 +1,7 @@
 //! The editor model: a rope, a set of selections and an undo history. It knows nothing about drawing, so every
 //! editing command can be unit-tested. Text is kept with `\n` line breaks only; the document remembers the file's own
 //! line ending and converts on save.
+use super::display::DisplayMap;
 use super::find::{self, FindOptions};
 use super::selection::{normalize, Selection};
 use super::text::{self, class, CharClass};
@@ -31,6 +32,19 @@ pub struct ByteEdit {
     pub start: (usize, usize),
     pub old_end: (usize, usize),
     pub new_end: (usize, usize),
+}
+
+/// A change as language servers and per-line data want it: (line, UTF-16 column) positions in the text just before this
+/// change, in the order applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextChange {
+    pub start: (usize, usize),
+    pub end: (usize, usize),
+    pub text: String,
+    /// The replaced characters.
+    pub range: Range<usize>,
+    /// Only blanks come before the change on its first line.
+    pub leading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,9 +95,12 @@ pub struct EditorModel {
     redo: Vec<Entry>,
     next_id: u64,
     saved_id: u64,
+    /// State id before the oldest remembered undo step (it moves on when old steps are dropped).
+    base_id: u64,
     /// Breaks typing-merge in the undo history after a caret move.
     seal: bool,
     byte_edits: Vec<ByteEdit>,
+    changes: Vec<TextChange>,
     pub tab_size: usize,
     pub insert_spaces: bool,
 }
@@ -104,8 +121,10 @@ impl EditorModel {
             redo: vec![],
             next_id: 1,
             saved_id: 0,
+            base_id: 0,
             seal: true,
             byte_edits: vec![],
+            changes: vec![],
             tab_size: 4,
             insert_spaces: true,
         }
@@ -175,7 +194,7 @@ impl EditorModel {
         self.saved_id = v;
     }
     fn state_id(&self) -> u64 {
-        self.undo.last().map_or(0, |e| e.id)
+        self.undo.last().map_or(self.base_id, |e| e.id)
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -186,6 +205,11 @@ impl EditorModel {
     /// Changes since the last call, for incremental re-parsing.
     pub fn take_byte_edits(&mut self) -> Vec<ByteEdit> {
         std::mem::take(&mut self.byte_edits)
+    }
+
+    /// The same changes as [`Self::take_byte_edits`], for the display map, breakpoints and the language server.
+    pub fn take_changes(&mut self) -> Vec<TextChange> {
+        std::mem::take(&mut self.changes)
     }
 
     // ---- selections
@@ -236,6 +260,16 @@ impl EditorModel {
 
     pub fn move_carets(&mut self, motion: Motion, extend: bool) {
         let sels: Vec<Selection> = self.sels.iter().map(|s| self.moved(*s, motion, extend)).collect();
+        let p = self.primary;
+        self.set_selections(sels, p);
+    }
+
+    /// [`Self::move_carets`] on screen rows: wrapped lines have several, folded ones none.
+    pub fn move_carets_on(&mut self, map: &DisplayMap, motion: Motion, extend: bool) {
+        if map.is_identity() {
+            return self.move_carets(motion, extend);
+        }
+        let sels: Vec<Selection> = self.sels.iter().map(|s| map.moved(self, *s, motion, extend).unwrap_or_else(|| self.moved(*s, motion, extend))).collect();
         let p = self.primary;
         self.set_selections(sels, p);
     }
@@ -399,6 +433,39 @@ impl EditorModel {
         self.set_selections(matches.into_iter().map(|m| Selection::new(m.start, m.end)).collect(), primary);
     }
 
+    /// The bracket next to the caret and its partner. `skip` tells which bytes are inside strings or comments.
+    pub fn matching_bracket(&self, pos: usize, skip: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+        /// Give up on a partner further away than this.
+        const REACH: usize = 200_000;
+        let bracket = |p: usize| self.char_at(p).filter(|c| "()[]{}".contains(*c) && !skip(self.rope.char_to_byte(p))).map(|c| (p, c));
+        // the bracket after the caret is the one meant, except between two of them
+        let (at, c) = bracket(pos).or_else(|| bracket(pos.checked_sub(1)?))?;
+        let (partner, forward) = match c {
+            '(' => (')', true),
+            '[' => (']', true),
+            '{' => ('}', true),
+            ')' => ('(', false),
+            ']' => ('[', false),
+            _ => ('{', false),
+        };
+        let mut depth = 0usize;
+        let mut step = |p: usize, x: char| {
+            if (x != c && x != partner) || skip(self.rope.char_to_byte(p)) {
+                return false;
+            }
+            depth = if x == c { depth + 1 } else { depth - 1 };
+            depth == 0
+        };
+        let mut chars = self.rope.chars_at(if forward { at } else { at + 1 });
+        for i in 0..REACH {
+            let (p, x) = if forward { (at + i, chars.next()?) } else { (at.checked_sub(i)?, chars.prev()?) };
+            if step(p, x) {
+                return Some((at, p));
+            }
+        }
+        None
+    }
+
     // ---- editing
 
     /// Typed text replaces every selection; single characters merge into one undo step.
@@ -419,6 +486,69 @@ impl EditorModel {
             self.type_text(&s);
             self.seal = true;
         }
+    }
+
+    /// Accept a completion: replace `before` and `after` characters around each caret and select `select` of the new
+    /// text. Other carets take part only where the same text stands before them.
+    pub fn complete(&mut self, before: usize, after: usize, text: &str, select: Range<usize>) {
+        let typed = |head: usize| head.checked_sub(before).map(|a| self.slice(a..head));
+        let wanted = typed(self.primary().head);
+        let hit: Vec<bool> = self.sels.iter().map(|s| s.is_empty() && typed(s.head) == wanted).collect();
+        let edits: Vec<Edit> = self.sels.iter().zip(&hit).filter(|(_, h)| **h).map(|(s, _)| Edit::new(s.head - before..(s.head + after).min(self.len_chars()), text)).collect();
+        let sels = self
+            .sels
+            .iter()
+            .zip(&hit)
+            .map(|(s, h)| {
+                if !h {
+                    return Selection::new(map_pos(s.anchor, &edits), map_pos(s.head, &edits));
+                }
+                let start = map_pos_before(s.head - before, &edits);
+                Selection::new(start + select.start, start + select.end)
+            })
+            .collect();
+        self.transact(edits, Some(sels), Kind::Other);
+        self.seal = true;
+    }
+
+    /// Edits from a language server, as one undo step; carets keep their place in the text.
+    pub fn apply_edits(&mut self, edits: Vec<(Range<usize>, String)>) {
+        let mut out: Vec<Edit> = vec![];
+        for (r, t) in edits {
+            // overlapping edits are against the protocol; the first one wins
+            if out.last().is_none_or(|l| r.start >= l.range.end) {
+                out.push(Edit::new(r, normalize_eol(&t)));
+            }
+        }
+        self.transact(out, None, Kind::Other);
+        self.seal = true;
+    }
+
+    /// Before saving: remove blanks at line ends, and end the text with a line break.
+    pub fn tidy(&mut self, trim: bool, final_newline: bool) {
+        let last = self.line_count() - 1;
+        let mut edits = vec![];
+        let mut last_is_empty = text::line_len(&self.rope, last) == 0;
+        for (l, line) in self.rope.lines().enumerate().filter(|_| trim) {
+            let len = text::line_len(&self.rope, l);
+            let blanks = line.chars_at(len).reversed().take_while(|c| *c == ' ' || *c == '\t').count();
+            if blanks > 0 {
+                let end = self.pos(l, len);
+                edits.push(Edit::new(end - blanks..end, ""));
+                last_is_empty |= l == last && blanks == len;
+            }
+        }
+        if final_newline && !last_is_empty {
+            // together with blanks removed at the same place, because two edits must not touch
+            match edits.last_mut().filter(|e| e.range.end == self.len_chars()) {
+                Some(e) => e.text = "\n".into(),
+                None => edits.push(Edit::new(self.len_chars()..self.len_chars(), "\n")),
+            }
+        }
+        // a caret at the end of the text stays on its line instead of following the new line break
+        let after = self.sels.iter().map(|s| Selection::new(map_pos_before(s.anchor, &edits), map_pos_before(s.head, &edits))).collect();
+        self.transact(edits, Some(after), Kind::Other);
+        self.seal = true;
     }
 
     /// Enter: a line break keeping the current indentation, one level more after an opening bracket.
@@ -535,6 +665,111 @@ impl EditorModel {
         self.transact(edits, None, Kind::Other);
     }
 
+    /// Alt+Up / Down: every selected block of lines trades places with the line above or below it.
+    pub fn move_lines(&mut self, down: bool) {
+        let blocks = self.line_blocks();
+        let last = self.line_count() - 1;
+        if blocks.iter().any(|b| if down { b.end >= last } else { b.start == 0 }) {
+            return;
+        }
+        // the neighbour line moves, not the block, so carets and breakpoints in the block stay with their text
+        let edits = blocks
+            .iter()
+            .flat_map(|b| {
+                let (start, end) = (self.pos(b.start, 0), self.pos(b.end, usize::MAX));
+                if down {
+                    let next = self.line(b.end + 1);
+                    [Edit::new(start..start, format!("{next}\n")), Edit::new(end..self.pos(b.end + 1, usize::MAX), "")]
+                } else {
+                    let above = self.line(b.start - 1);
+                    [Edit::new(self.pos(b.start - 1, 0)..start, ""), Edit::new(end..end, format!("\n{above}"))]
+                }
+            })
+            .collect::<Vec<_>>();
+        let shift = |p: usize, b: &LineBlock| if down { p + self.line(b.end + 1).chars().count() + 1 } else { p - self.line(b.start - 1).chars().count() - 1 };
+        let after = self
+            .sels
+            .iter()
+            .map(|s| {
+                let l = self.line_col(s.start()).0;
+                match blocks.iter().find(|b| b.start <= l && l <= b.end) {
+                    Some(b) => Selection::new(shift(s.anchor, b), shift(s.head, b)),
+                    None => *s,
+                }
+            })
+            .collect();
+        self.transact(edits, Some(after), Kind::Other);
+    }
+
+    /// Shift+Alt+Up / Down: copy the selected lines; the carets end up in the upper or the lower copy.
+    pub fn copy_lines(&mut self, down: bool) {
+        let blocks = self.line_blocks();
+        let edits: Vec<Edit> = blocks
+            .iter()
+            .map(|b| {
+                let (start, end) = (self.pos(b.start, 0), self.pos(b.end, usize::MAX));
+                let copy = self.slice(start..end);
+                if down { Edit::new(start..start, format!("{copy}\n")) } else { Edit::new(end..end, format!("\n{copy}")) }
+            })
+            .collect();
+        let keep = |p: usize| if down { map_pos(p, &edits) } else { map_pos_before(p, &edits) };
+        let after = self.sels.iter().map(|s| Selection::new(keep(s.anchor), keep(s.head))).collect();
+        self.transact(edits, Some(after), Kind::Other);
+    }
+
+    /// The touched lines as runs of neighbouring lines.
+    fn line_blocks(&self) -> Vec<LineBlock> {
+        let mut out: Vec<LineBlock> = vec![];
+        for l in self.touched_lines() {
+            match out.last_mut() {
+                Some(b) if b.end + 1 == l => b.end = l,
+                _ => out.push(LineBlock { start: l, end: l }),
+            }
+        }
+        out
+    }
+
+    /// Ctrl+/: comment every touched line, or uncomment when all of them are commented already.
+    pub fn toggle_comment(&mut self, style: CommentStyle) {
+        let lines: Vec<(usize, String)> = self.touched_lines().into_iter().map(|l| (l, self.line(l))).collect();
+        let mut work: Vec<&(usize, String)> = lines.iter().filter(|(_, t)| !t.trim().is_empty()).collect();
+        if work.is_empty() {
+            work = lines.iter().collect();
+        }
+        let count = |s: &str| s.chars().count();
+        let edits: Vec<Edit> = if work.iter().all(|(_, t)| style.is_commented(t)) {
+            work.iter()
+                .flat_map(|(l, t)| {
+                    let at = count(text::indent_of(t));
+                    let body = t.trim_start();
+                    let open = count(style.open) + usize::from(body[style.open.len()..].starts_with(' '));
+                    let mut e = vec![Edit::new(self.pos(*l, at)..self.pos(*l, at + open), "")];
+                    if !style.close.is_empty() {
+                        let end = count(t.trim_end());
+                        let inner = &t.trim_end()[..t.trim_end().len() - style.close.len()];
+                        let close = count(style.close) + usize::from(inner.ends_with(' ') && count(inner) > at + open);
+                        e.push(Edit::new(self.pos(*l, end - close)..self.pos(*l, end), ""));
+                    }
+                    e
+                })
+                .collect()
+        } else {
+            // one column for the whole block, so the code keeps its shape
+            let at = work.iter().map(|(_, t)| count(text::indent_of(t))).min().unwrap_or(0);
+            work.iter()
+                .flat_map(|(l, _)| {
+                    let mut e = vec![Edit::new(self.pos(*l, at)..self.pos(*l, at), format!("{} ", style.open))];
+                    if !style.close.is_empty() {
+                        let end = self.pos(*l, usize::MAX);
+                        e.push(Edit::new(end..end, format!(" {}", style.close)));
+                    }
+                    e
+                })
+                .collect()
+        };
+        self.transact(edits, None, Kind::Other);
+    }
+
     fn touched_lines(&self) -> Vec<usize> {
         let mut lines = vec![];
         for s in &self.sels {
@@ -569,13 +804,26 @@ impl EditorModel {
         t
     }
 
-    /// Replace the whole text as one undoable step (e.g. a reload from disk).
+    /// Replace the whole text as one undoable step (e.g. a reload from disk). Only the lines that differ are touched, so
+    /// carets, folds and breakpoints elsewhere stay where they are.
     pub fn replace_all_text(&mut self, s: &str) {
-        let len = self.len_chars();
-        let caret = self.primary().head;
-        self.transact(vec![Edit::new(0..len, normalize_eol(s))], None, Kind::Other);
-        let caret = caret.min(self.len_chars());
-        self.set_caret(caret);
+        let (old, new) = (self.text(), normalize_eol(s));
+        let (a, b): (Vec<&str>, Vec<&str>) = (old.split_inclusive('\n').collect(), new.split_inclusive('\n').collect());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let at = |line: usize| if line < self.line_count() { self.rope.line_to_char(line) } else { self.len_chars() };
+        let edits: Vec<Edit> = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline))
+            .iter()
+            .filter(|op| op.tag() != similar::DiffTag::Equal)
+            .map(|op| Edit::new(at(op.old_range().start)..at(op.old_range().end), b[op.new_range()].concat()))
+            .collect();
+        // a caret in a changed block keeps its distance from the start of the block
+        let place = |pos: usize| match edits.iter().find(|e| e.range.contains(&pos)) {
+            Some(e) => map_pos_before(e.range.start, &edits) + (pos - e.range.start).min(e.text.chars().count()),
+            None => map_pos(pos, &edits),
+        };
+        let after = self.sels.iter().map(|s| Selection::new(place(s.anchor), place(s.head))).collect();
+        self.transact(edits, Some(after), Kind::Other);
+        self.seal = true;
     }
 
     // ---- find / replace
@@ -687,13 +935,16 @@ impl EditorModel {
             if let Some(last) = self.undo.last_mut() {
                 last.changes.push(change);
                 last.after = self.sels.clone();
+                // a new id per change: a save that started before this keystroke must not mark it as saved
+                last.id = self.next_id;
+                self.next_id += 1;
             }
         } else {
             let id = self.next_id;
             self.next_id += 1;
             self.undo.push(Entry { id, changes: vec![change], before, after: self.sels.clone(), kind });
             if self.undo.len() > HISTORY_LIMIT {
-                self.undo.remove(0);
+                self.base_id = self.undo.remove(0).id;
             }
         }
         self.seal = false;
@@ -716,11 +967,27 @@ impl EditorModel {
             let end = e.range.end.min(self.len_chars());
             let start = e.range.start.min(end);
             let be = self.byte_edit_for(start..end, &e.text);
+            let leading = self.rope.slice(self.rope.line_to_char(be.start.0)..start).chars().all(char::is_whitespace);
+            self.changes.push(TextChange { start: self.utf16_pos(start), end: self.utf16_pos(end), text: e.text.clone(), range: start..end, leading });
             self.rope.remove(start..end);
             self.rope.insert(start, &e.text);
             self.byte_edits.push(be);
         }
         inverse
+    }
+
+    /// (line, UTF-16 column), the positions of the language server protocol.
+    pub fn utf16_pos(&self, pos: usize) -> (usize, usize) {
+        let line = self.rope.char_to_line(pos.min(self.len_chars()));
+        (line, self.rope.char_to_utf16_cu(pos.min(self.len_chars())) - self.rope.char_to_utf16_cu(self.rope.line_to_char(line)))
+    }
+
+    pub fn pos_from_utf16(&self, line: usize, col: usize) -> usize {
+        if line >= self.line_count() {
+            return self.len_chars();
+        }
+        let start = self.rope.char_to_utf16_cu(self.rope.line_to_char(line));
+        self.rope.utf16_cu_to_char((start + col).min(self.rope.len_utf16_cu())).min(self.pos(line, usize::MAX))
     }
 
     fn byte_edit_for(&self, r: Range<usize>, t: &str) -> ByteEdit {
@@ -736,6 +1003,46 @@ impl EditorModel {
             None => (start.0, start.1 + t.len()),
         };
         ByteEdit { start_byte, old_end_byte, new_end_byte: start_byte + t.len(), start, old_end, new_end }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LineBlock {
+    start: usize,
+    end: usize,
+}
+
+/// What starts (and, where a language has no line comments, ends) a commented line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommentStyle {
+    pub open: &'static str,
+    pub close: &'static str,
+}
+
+impl CommentStyle {
+    /// By file name, because comments are useful in many more languages than are highlighted.
+    pub fn for_file(name: &str) -> Option<Self> {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
+        let line = |open| Some(Self { open, close: "" });
+        match name.rsplit_once('.').map_or(name.as_str(), |(_, e)| e) {
+            "rs" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "java" | "json" | "jsonc" | "code-workspace" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "cs" | "go" | "swift" | "kt" | "kts"
+            | "scala" | "dart" | "php" | "scss" | "less" | "proto" | "groovy" | "gradle" | "zig" => line("//"),
+            "py" | "pyw" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "rb" | "pl" | "r" | "yml" | "yaml" | "toml" | "conf" | "cfg" | "ps1" | "mk" | "makefile" | "dockerfile" | "cmake" | "tf" | "gitignore" | "env"
+            | "properties" | "editorconfig" | "ex" | "exs" | "jl" | "nix" => line("#"),
+            "sql" | "lua" | "hs" | "elm" => line("--"),
+            "ini" | "asm" | "lisp" | "clj" | "el" => line(";"),
+            "bat" | "cmd" => line("rem"),
+            "tex" | "erl" => line("%"),
+            "vim" => line("\""),
+            "html" | "htm" | "xml" | "svg" | "vue" | "xaml" | "csproj" | "md" | "markdown" | "mdx" | "plist" => Some(Self { open: "<!--", close: "-->" }),
+            "css" => Some(Self { open: "/*", close: "*/" }),
+            _ => None,
+        }
+    }
+
+    fn is_commented(&self, line: &str) -> bool {
+        let t = line.trim();
+        t.starts_with(self.open) && (self.close.is_empty() || (t.ends_with(self.close) && t.len() >= self.open.len() + self.close.len()))
     }
 }
 

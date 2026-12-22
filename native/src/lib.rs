@@ -17,3 +17,17 @@ pub mod search;
 // ---- Terminal and Source Control view-models
 pub mod scm;
 pub mod terminal;
+// ---- Settings, AI, Remote and Extensions view-models, and the dialog forms they share
+pub mod ai;
+pub mod extensions;
+pub mod form;
+pub mod remote;
+pub mod settings;
+// ---- crash recovery of unsaved text
+pub mod hot_exit;
+// ---- word wrap, folding and breakpoints that move with the text
+pub mod view;
+// ---- language servers
+pub mod lsp;
+// ---- the question box: names and encodings
+pub mod prompt;

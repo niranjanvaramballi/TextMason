@@ -2,22 +2,22 @@
 //! all drawn by GPUI from Rust (no HTML, CSS or JavaScript). State lives in [`State`]; this view renders it, turns
 //! input into state calls and runs the file service calls that need the async runtime.
 use super::actions::{self, CONTEXT};
-use super::editor_element::{hex, EditorElement, EditorLayout, InputSink, LINE_HEIGHT};
-use crate::document::{parse_read, parse_write, Document, ReadOutcome, SaveAnswer};
+use super::editor_element::{hex, EditorElement, EditorLayout, InputSink};
+use crate::document::{disk_sig, parse_read, Document, ReadOutcome};
 use crate::editor::{EditorModel, Selection};
 use crate::services::Services;
 use crate::state::{EditCmd, FindToggle, Focus, Outcome, SideView, State};
 use crate::theme::Theme;
-use crate::workspace::{parse_list, Row};
+use crate::workspace::parse_list;
 use futures::StreamExt;
 use gpui::prelude::*;
 use gpui::{
-    div, px, svg, uniform_list, Action, App, Bounds, ClipboardItem, Context, Div, FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, Pixels,
-    Point, PromptLevel, ScrollEvent, SharedString, Stateful, Task, UTF16Selection, UniformListScrollHandle, Window,
+    div, px, svg, Action, App, Bounds, ClipboardItem, Context, Div, FocusHandle, Focusable, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
+    Point, ScrollEvent, Stateful, Task, UTF16Selection, UniformListScrollHandle, Window,
 };
 use serde_json::{json, Value};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type PaletteEntry = (&'static str, String, fn() -> Box<dyn Action>);
 
@@ -27,15 +27,24 @@ pub struct Workbench {
     pub focus_handle: FocusHandle,
     pub layout: Option<EditorLayout>,
     palette: Vec<PaletteEntry>,
-    explorer_scroll: UniformListScrollHandle,
-    selecting: bool,
+    pub(super) explorer_scroll: UniformListScrollHandle,
     /// IME composition range (characters) in the input target.
-    marked: Option<Range<usize>>,
+    pub(super) marked: Option<Range<usize>>,
     window_title: String,
     _events: Task<()>,
     // ---- Terminal and Source Control (ui::terminal_view, ui::scm_view)
     pub terminal: gpui::Entity<super::terminal_view::TerminalView>,
     pub scm: gpui::Entity<super::scm_view::ScmPanel>,
+    // ---- saving, closing and crash recovery (ui::lifecycle)
+    pub(super) lifecycle: super::lifecycle::Lifecycle,
+    // ---- file tree menu and change detection (ui::explorer_view)
+    pub(super) explorer_ui: super::explorer_view::ExplorerUi,
+    // ---- selecting with the mouse (ui::editor_mouse)
+    pub(super) mouse: super::editor_mouse::MouseSelect,
+    // ---- language servers (ui::lsp_view)
+    pub lsp: super::lsp_view::LspUi,
+    // ---- Settings, AI, Remote and Extensions (ui::features)
+    pub features: super::features::Features,
 }
 
 impl Workbench {
@@ -45,6 +54,7 @@ impl Workbench {
         let mut state = State::new(palette.iter().map(|(t, _, _)| *t).collect());
         let settings = tm_files::settings(services.host());
         state.theme = Theme::by_name(settings["workbench.theme"].as_str().unwrap_or("dark"));
+        state.font_size = crate::view::font_size(&settings);
         super::debug_view::load_debug_store(&services, &mut state);
         let task = cx.spawn(async move |this, cx| {
             let mut events = events;
@@ -60,6 +70,8 @@ impl Workbench {
         let terminal = cx.new(|cx| super::terminal_view::TerminalView::new(svc, wf, theme, cx));
         let (svc, wf) = (services.clone(), focus_handle.clone());
         let scm = cx.new(|cx| super::scm_view::ScmPanel::new(svc, wf, theme, cx));
+        let lifecycle = super::lifecycle::Lifecycle::new(crate::hot_exit::HotExit::new(services.clone()));
+        let features = super::features::Features::new(&services, &focus_handle, theme, cx);
         Self {
             state,
             services,
@@ -67,12 +79,16 @@ impl Workbench {
             layout: None,
             palette,
             explorer_scroll: UniformListScrollHandle::new(),
-            selecting: false,
             marked: None,
             window_title: String::new(),
             _events: task,
             terminal,
             scm,
+            lifecycle,
+            explorer_ui: Default::default(),
+            mouse: Default::default(),
+            lsp: Default::default(),
+            features,
         }
     }
 
@@ -81,49 +97,47 @@ impl Workbench {
         match channel {
             "search:event" => return self.on_search_event(payload, cx),
             "debug:event" => return self.on_debug_event(payload, cx),
+            // ---- language servers (ui::lsp_view)
+            "lsp:event" => return self.on_lsp_event(payload, cx),
             // ---- Terminal and Source Control events
             "pty:data" | "pty:exit" => return self.terminal.update(cx, |t, cx| t.on_event(channel, payload, cx)),
             "git:progress" | "git:askpass" => return self.scm.update(cx, |s, cx| s.on_event(channel, payload, cx)),
             _ => {}
         }
+        // ---- Settings, AI, Remote and Extensions events (ui::features)
+        if self.on_feature_event(channel, payload, cx) {
+            return;
+        }
         if channel != "fs:changed" {
             return;
         }
-        let Some(path) = payload["path"].as_str().map(PathBuf::from) else { return };
-        let Some(i) = self.state.find_open_path(&path) else { return };
-        if self.state.docs[i].doc.is_dirty() {
-            self.state.set_status(format!("{} changed on disk; your unsaved edits are kept", self.state.docs[i].doc.title()), true);
-        } else {
-            let id = self.state.docs[i].id;
-            let svc = self.services.clone();
-            cx.spawn(async move |this, cx| {
-                let loaded = load_document(&svc, path).await;
-                let _ = this.update(cx, |this, cx| {
-                    if let (Ok(fresh), Some(i)) = (loaded, this.state.index_of(id)) {
-                        let d = &mut this.state.docs[i].doc;
-                        d.model.replace_all_text(&fresh.model.text());
-                        d.model.mark_saved();
-                        d.sync_syntax();
-                        let title = d.title();
-                        this.state.set_status(format!("Reloaded {title}"), false);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+        // ---- reload or keep the user's text (ui::lifecycle)
+        if let Some(path) = payload["path"].as_str() {
+            self.changed_on_disk(PathBuf::from(path), payload["exists"].as_bool() != Some(false), cx);
         }
-        cx.notify();
     }
 
     // ---- commands
 
     pub fn edit(&mut self, cmd: EditCmd, cx: &mut Context<Self>) {
         self.marked = None;
-        self.state.edit(cmd);
+        // ---- keys of the completion list (ui::lsp_view)
+        if self.completion_key(cmd, cx) {
+            return;
+        }
+        // ---- file tree keys that need the file service (ui::explorer_view)
+        if let Outcome::Explorer(act) = self.state.edit(cmd) {
+            self.in_window(cx, move |this, window, cx| this.explorer_act(act, window, cx));
+        }
+        self.completion_after_key(cmd);
+        self.reveal_explorer_selection();
         cx.notify();
     }
 
     pub fn enter(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !shift && self.completion_key(EditCmd::Enter, cx) {
+            return;
+        }
         match self.state.edit(if shift { EditCmd::ShiftEnter } else { EditCmd::Enter }) {
             Outcome::RunCommand(i) => {
                 if let Some((_, _, make)) = self.palette.get(i) {
@@ -132,6 +146,9 @@ impl Workbench {
             }
             // ---- Enter in a Find in Files, Go to File or Run and Debug field
             Outcome::Act(a) => self.run_act(a, cx),
+            // ---- the file tree and the question box (ui::explorer_view)
+            Outcome::Explorer(a) => self.explorer_act(a, window, cx),
+            Outcome::Prompt => self.submit_prompt(cx),
             Outcome::Done => {}
         }
         cx.notify();
@@ -162,6 +179,8 @@ impl Workbench {
         let svc = self.services.clone();
         if let Some(d) = self.state.doc_mut() {
             apply_settings(&svc, &mut d.doc);
+            // ---- the files.eol setting
+            d.doc.eol = crate::settings::new_file_eol(&tm_files::settings(svc.host())).unwrap_or(d.doc.eol);
         }
         cx.notify();
     }
@@ -190,7 +209,8 @@ impl Workbench {
 
     pub fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let svc = self.services.clone();
-        let root = dir.to_string_lossy().into_owned();
+        // without a trailing separator, so that the paths of its entries start with it
+        let root = dir.components().collect::<PathBuf>().to_string_lossy().into_owned();
         cx.spawn(async move |this, cx| {
             let listed = svc.call("fs:list", vec![json!(root)]).await;
             let _ = this.update(cx, |this, cx| {
@@ -210,26 +230,9 @@ impl Workbench {
         .detach();
     }
 
-    fn toggle_dir(&mut self, dir: String, cx: &mut Context<Self>) {
-        if self.state.explorer.toggle(&dir) {
-            let svc = self.services.clone();
-            cx.spawn(async move |this, cx| {
-                let listed = svc.call("fs:list", vec![json!(dir)]).await;
-                let _ = this.update(cx, |this, cx| {
-                    match listed {
-                        Ok(v) => this.state.explorer.set_children(&dir, parse_list(&v)),
-                        Err(e) => this.state.set_status(e, true),
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // ---- opening a file closes the Source Control diff view
+        // ---- opening a file closes the settings screen and the Source Control diff view
+        self.features.settings.model.open = false;
         self.scm.update(cx, |s, cx| s.close_diff(cx));
         if let Some(i) = self.state.find_open_path(&path) {
             self.state.activate(i);
@@ -243,6 +246,9 @@ impl Workbench {
                 match loaded {
                     Ok(mut doc) => {
                         apply_settings(&this.services, &mut doc);
+                        if !doc.lossless {
+                            this.state.set_status(format!("{} did not decode cleanly as {}; saving will ask first", doc.title(), doc.encoding_label()), true);
+                        }
                         this.state.add(doc);
                         this.watch_open_files();
                     }
@@ -260,73 +266,6 @@ impl Workbench {
         drop(self.services.call("fs:watch", vec![Value::Array(paths)]));
     }
 
-    pub fn save(&mut self, save_as: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        self.save_doc(self.state.doc().map(|d| d.id), save_as, false, cx);
-    }
-
-    fn save_doc(&mut self, id: Option<u64>, save_as: bool, then_close: bool, cx: &mut Context<Self>) {
-        let Some((id, i)) = id.and_then(|id| self.state.index_of(id).map(|i| (id, i))) else { return };
-        let doc = &self.state.docs[i].doc;
-        match doc.path.clone().filter(|_| !save_as) {
-            Some(p) => self.write(id, p, None, then_close, cx),
-            None => {
-                let dir = doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).or_else(|| self.state.explorer.root.as_ref().map(PathBuf::from)).unwrap_or_else(home_dir);
-                let name = doc.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| format!("{}.txt", doc.title()), |n| n.to_string_lossy().into_owned());
-                let rx = cx.prompt_for_new_path(&dir, Some(&name));
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(p))) = rx.await {
-                        let _ = this.update(cx, |this, cx| this.write(id, p, None, then_close, cx));
-                    }
-                })
-                .detach();
-            }
-        }
-    }
-
-    fn write(&mut self, id: u64, path: PathBuf, on_unrepresentable: Option<&'static str>, then_close: bool, cx: &mut Context<Self>) {
-        let Some(i) = self.state.index_of(id) else { return };
-        let doc = &self.state.docs[i].doc;
-        let (args, version) = (doc.write_args(&path, on_unrepresentable), doc.model.version());
-        let svc = self.services.clone();
-        cx.spawn(async move |this, cx| {
-            let answer = svc.call("fs:write", args).await;
-            let parsed = answer.as_ref().map(parse_write).unwrap_or_else(|e| SaveAnswer::Failed(e.clone()));
-            if let SaveAnswer::Unrepresentable(chars) = &parsed {
-                let detail = format!("These characters cannot be stored in the file's encoding: {}", chars.join(" "));
-                let host = svc.host().clone();
-                // a native message box blocks, so it runs off the UI thread
-                let choice = cx.background_spawn(async move { tm_core::Host::ask(&host, "Save as UTF-8?", &detail, &["Save as UTF-8", "Cancel"]) }).await;
-                if choice == 0 {
-                    let _ = this.update(cx, |this, cx| this.write(id, path, Some("utf8"), then_close, cx));
-                }
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                let Some(i) = this.state.index_of(id) else { return };
-                match parsed {
-                    SaveAnswer::Saved => {
-                        let v = answer.unwrap_or(Value::Null);
-                        let d = &mut this.state.docs[i].doc;
-                        d.saved_as(path, &v, version);
-                        let title = d.title();
-                        this.state.set_status(format!("Saved {title}"), false);
-                        if then_close {
-                            this.state.close(i);
-                        }
-                        this.watch_open_files();
-                        // ---- Source Control refreshes after a save
-                        this.scm.update(cx, |s, cx| s.refresh(cx));
-                    }
-                    SaveAnswer::ReadOnly => this.state.set_status("The file is read-only; use Save As to write a copy", true),
-                    SaveAnswer::Failed(m) => this.state.set_status(format!("Could not save: {m}"), true),
-                    SaveAnswer::Unrepresentable(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub fn toggle_eol(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.state.doc_mut() {
             d.doc.eol = if d.doc.eol == "LF" { "CRLF" } else { "LF" };
@@ -334,41 +273,6 @@ impl Workbench {
             d.doc.model.mark_saved_version(u64::MAX);
         }
         cx.notify();
-    }
-
-    pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(i) = self.state.active {
-            self.close_tab(i, window, cx);
-        }
-    }
-
-    pub fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.state.docs.get(i) else { return };
-        if !d.doc.is_dirty() {
-            self.state.close(i);
-            self.watch_open_files();
-            cx.notify();
-            return;
-        }
-        let id = d.id;
-        let msg = format!("Do you want to save the changes you made to {}?", d.doc.title());
-        let answer = window.prompt(PromptLevel::Warning, &msg, Some("Your changes will be lost if you don't save them."), &["Save", "Don't Save", "Cancel"], cx);
-        cx.spawn(async move |this, cx| {
-            let choice = answer.await.unwrap_or(2);
-            let _ = this.update(cx, |this, cx| {
-                match choice {
-                    0 => this.save_doc(Some(id), false, true, cx),
-                    1 => {
-                        if let Some(i) = this.state.index_of(id) {
-                            this.state.close(i);
-                        }
-                    }
-                    _ => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -395,6 +299,8 @@ impl Workbench {
 
     pub fn toggle_theme(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.theme = self.state.theme.toggled();
+        // ---- the choice is kept (ui::features)
+        self.save_settings(json!({ "workbench.theme": if self.state.theme.dark { "textmason-dark" } else { "textmason-light" } }));
         cx.notify();
     }
 
@@ -421,75 +327,13 @@ impl Workbench {
         cx.notify();
     }
 
-    pub fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dirty = self.state.docs.iter().filter(|d| d.doc.is_dirty()).count();
-        if dirty == 0 {
-            cx.quit();
-            return;
-        }
-        let msg = format!("{dirty} file{} not saved. Quit anyway?", if dirty == 1 { " is" } else { "s are" });
-        let answer = window.prompt(PromptLevel::Warning, &msg, None, &["Quit Without Saving", "Cancel"], cx);
-        cx.spawn(async move |_, cx| {
-            if answer.await == Ok(0) {
-                cx.update(|cx| cx.quit());
-            }
-        })
-        .detach();
-    }
-
     // ---- mouse
-
-    fn editor_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle, cx);
-        self.state.focus = Focus::Editor;
-        self.marked = None;
-        // ---- breakpoints: a click in the gutter toggles one (ui::debug_view)
-        if self.gutter_click(e.position, cx) {
-            return;
-        }
-        let Some(pos) = self.pos_at(e.position) else { return };
-        let Some(m) = self.state.doc_mut().map(|d| &mut d.doc.model) else { return };
-        match e.click_count {
-            2 => {
-                let w = m.word_at(pos);
-                m.set_selections(vec![Selection::new(w.start, w.end)], 0);
-            }
-            n if n >= 3 => {
-                let (l, _) = m.line_col(pos);
-                let end = if l + 1 < m.line_count() { m.pos(l + 1, 0) } else { m.len_chars() };
-                m.set_selections(vec![Selection::new(m.pos(l, 0), end)], 0);
-            }
-            _ if e.modifiers.alt => m.toggle_caret(pos),
-            _ if e.modifiers.shift => m.extend_primary_to(pos),
-            _ => m.set_caret(pos),
-        }
-        self.selecting = true;
-        cx.notify();
-    }
-
-    fn editor_mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.selecting || e.pressed_button != Some(MouseButton::Left) {
-            return;
-        }
-        if let Some(pos) = self.pos_at(e.position) {
-            if let Some(d) = self.state.doc_mut() {
-                d.doc.model.extend_primary_to(pos);
-            }
-            cx.notify();
-        }
-    }
-
-    fn pos_at(&self, p: Point<Pixels>) -> Option<usize> {
-        let layout = self.layout.as_ref()?;
-        let m = &self.state.doc()?.doc.model;
-        let (line, col) = layout.position_at(p, m.line_count());
-        Some(m.pos(line, col))
-    }
 
     fn scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         let cw = self.layout.as_ref().map_or(px(8.), |l| l.char_width);
-        let d = e.delta.pixel_delta(px(LINE_HEIGHT));
-        self.state.scroll_by(-(d.y / px(LINE_HEIGHT)), -(d.x / cw));
+        let lh = px(crate::view::line_height(self.state.font_size));
+        let d = e.delta.pixel_delta(lh);
+        self.state.scroll_by(-(d.y / lh), -(d.x / cw));
         cx.notify();
     }
 
@@ -567,8 +411,16 @@ impl Workbench {
                 }
             })))
             .child(item("act-terminal", "icons/terminal.svg", self.terminal.read(cx).panel.visible).on_click(cx.listener(|this, _, w, cx| this.toggle_terminal(w, cx))))
+            // ---- AI, Remote and Extensions (ui::features)
+            .child(item("act-ai", "icons/ai.svg", self.state.sidebar && self.state.side_view == SideView::Ai).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Ai, cx))))
+            .child(item("act-remote", "icons/remote.svg", self.state.sidebar && self.state.side_view == SideView::Remote).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Remote, cx))))
+            .child(item("act-extensions", "icons/extensions.svg", self.state.sidebar && self.state.side_view == SideView::Extensions).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Extensions, cx))))
             .child(item("act-palette", "icons/command.svg", self.state.palette.open).on_click(cx.listener(|this, _, _, cx| this.open_palette(cx))))
             .child(div().flex_1())
+            // ---- Settings (ui::settings_view)
+            .child(item("act-settings", "icons/settings.svg", self.features.settings.model.open).on_click(cx.listener(|this, _, _, cx| {
+                if this.features.settings.model.open { this.close_settings(cx) } else { this.show_settings(crate::settings::Page::Settings, cx) }
+            })))
             .child(item("act-theme", "icons/theme.svg", false).on_click(cx.listener(|this, _, w, cx| this.toggle_theme(w, cx))))
     }
 
@@ -579,52 +431,16 @@ impl Workbench {
             SideView::Search => Some(self.search_panel(t, cx)),
             SideView::Debug => Some(self.debug_panel(t, cx)),
             SideView::Git => Some(self.scm_sidebar(cx)),
+            // ---- AI, Remote and Extensions, drawn below at their own width
+            SideView::Ai | SideView::Remote | SideView::Extensions => None,
         };
+        if let Some((view, width)) = self.feature_panel(t, cx) {
+            return div().w(px(width)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
+        }
         if let Some(view) = other {
             return div().w(px(280.)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
         }
-        let header = div().h(px(32.)).flex_none().flex().items_center().px_3().text_size(px(11.)).text_color(hex(t.muted)).child("EXPLORER");
-        let body: gpui::AnyElement = match self.state.explorer.root_name() {
-            None => div()
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .text_size(px(12.))
-                .text_color(hex(t.muted))
-                .child("No folder is open.")
-                .child(button("open-folder", "Open Folder", t).on_click(cx.listener(|this, _, w, cx| this.open_folder_dialog(w, cx))))
-                .into_any_element(),
-            Some(name) => {
-                let count = self.state.explorer.rows().len();
-                let theme = *t;
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().h(px(24.)).flex_none().px_3().flex().items_center().text_size(px(11.)).font_weight(gpui::FontWeight::BOLD).child(name.to_uppercase()))
-                    .child(
-                        uniform_list("explorer", count, cx.processor(move |this, range: Range<usize>, _w, cx| {
-                            let rows = this.state.explorer.rows();
-                            let selected = this.state.explorer.selected.clone();
-                            let active = this.state.doc().and_then(|d| d.doc.path.as_ref()).map(|p| p.to_string_lossy().into_owned());
-                            rows[range.start.min(rows.len())..range.end.min(rows.len())]
-                                .iter()
-                                .enumerate()
-                                .map(|(k, row)| {
-                                    let is_sel = selected.as_deref() == Some(row.entry.path.as_str()) || active.as_deref() == Some(row.entry.path.as_str());
-                                    explorer_row(range.start + k, row, is_sel, &theme, cx)
-                                })
-                                .collect::<Vec<_>>()
-                        }))
-                        .track_scroll(&self.explorer_scroll)
-                        .flex_1(),
-                    )
-                    .into_any_element()
-            }
-        };
-        div().w(px(240.)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(header).child(body)
+        self.explorer_panel(t, cx)
     }
 
     fn tab_strip(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
@@ -664,12 +480,15 @@ impl Workbench {
                 .text_color(if active { hex(t.fg) } else { hex(t.muted) })
                 .text_size(px(12.))
                 .child(d.doc.title())
+                // ---- which server a remote file is on (ui::remote_view)
+                .children(self.features.remote.model.docs.get(&d.id).map(|r| div().text_size(px(11.)).text_color(hex(t.muted)).child(r.host.clone())))
                 .child(mark)
                 .when(active, |s| s.border_t_2().border_color(hex(t.accent)))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, w, cx| this.close_tab(i, w, cx)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.activate(i);
-                    // ---- a tab click closes the Source Control diff view
+                    // ---- a tab click closes the settings screen and the Source Control diff view
+                    this.features.settings.model.open = false;
                     this.scm.update(cx, |s, cx| s.close_diff(cx));
                     cx.notify();
                 }))
@@ -766,14 +585,18 @@ impl Workbench {
         }
         area.cursor(gpui::CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, w, cx| this.editor_mouse_down(e, w, cx)))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.editor_mouse_move(e, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse.stop()))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse.stop()))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.scroll(e, cx)))
             .child(EditorElement { workbench: cx.entity() })
     }
 
     fn status_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let mut right: Vec<gpui::AnyElement> = vec![];
+        // ---- language server state (ui::lsp_view)
+        if let Some(s) = self.lsp_status() {
+            right.push(status_item(s).into_any_element());
+        }
         if let Some(d) = self.state.doc() {
             let m = &d.doc.model;
             let p = m.primary();
@@ -787,7 +610,7 @@ impl Workbench {
             }
             right.push(status_item(pos).into_any_element());
             right.push(status_item(if m.insert_spaces { format!("Spaces: {}", m.tab_size) } else { format!("Tab Size: {}", m.tab_size) }).into_any_element());
-            right.push(status_item(d.doc.encoding_label()).into_any_element());
+            right.push(status_item(d.doc.encoding_label()).id("status-encoding").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pick_encoding(true, cx))).into_any_element());
             right.push(status_item(d.doc.eol.to_string()).id("status-eol").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.toggle_eol(cx))).into_any_element());
             right.push(status_item(d.doc.language.name().to_string()).into_any_element());
         }
@@ -868,24 +691,34 @@ impl Workbench {
 
 /// Read a file through the file service: large files are read again with `force`, long text in chunks.
 pub async fn load_document(svc: &Services, path: PathBuf) -> Result<Document, String> {
+    load_document_as(svc, path, None).await
+}
+
+/// Like [`load_document`], with an encoding instead of the detected one.
+pub async fn load_document_as(svc: &Services, path: PathBuf, encoding: Option<&str>) -> Result<Document, String> {
     let p = json!(path.to_string_lossy());
-    let mut outcome = parse_read(&svc.call("fs:read", vec![p.clone()]).await?)?;
+    let mut answer = svc.call("fs:read", vec![p.clone(), json!({ "encoding": encoding })]).await?;
+    let mut outcome = parse_read(&answer)?;
     if outcome == ReadOutcome::Large {
-        outcome = parse_read(&svc.call("fs:read", vec![p, json!({ "force": true })]).await?)?;
+        answer = svc.call("fs:read", vec![p, json!({ "force": true, "encoding": encoding })]).await?;
+        outcome = parse_read(&answer)?;
     }
-    match outcome {
-        ReadOutcome::Text { text, encoding, bom, eol } => Ok(Document::open(path, &text, encoding, bom, eol)),
+    let mut doc = match outcome {
+        ReadOutcome::Text { text, encoding, bom, eol } => Document::open(path, &text, encoding, bom, eol),
         ReadOutcome::Chunked { id, count, encoding, bom, eol } => {
             let mut text = String::new();
             for i in 0..count {
                 let part = svc.call("fs:readChunk", vec![json!(id), json!(i)]).await?;
-                text.push_str(part.as_str().unwrap_or_default());
+                text.push_str(part.as_str().ok_or("The file service returned an incomplete file")?);
             }
-            Ok(Document::open(path, &text, encoding, bom, eol))
+            Document::open(path, &text, encoding, bom, eol)
         }
-        ReadOutcome::Binary => Err(format!("{} is a binary file and is not shown in the text editor", path.display())),
-        ReadOutcome::Large => Err(format!("{} is too large to open", path.display())),
-    }
+        ReadOutcome::Binary => return Err(format!("{} is a binary file and is not shown in the text editor", path.display())),
+        ReadOutcome::Large => return Err(format!("{} is too large to open", path.display())),
+    };
+    doc.lossless = answer["lossless"].as_bool().unwrap_or(true);
+    doc.disk = disk_sig(&answer);
+    Ok(doc)
 }
 
 /// Indentation settings from the shared settings file (the same keys the web UI uses).
@@ -893,10 +726,9 @@ pub fn apply_settings(svc: &Services, doc: &mut Document) {
     let s = tm_files::settings(svc.host());
     doc.model.tab_size = s["editor.tabSize"].as_u64().filter(|n| (1..=16).contains(n)).unwrap_or(4) as usize;
     doc.model.insert_spaces = s["editor.insertSpaces"].as_bool().unwrap_or(true);
-}
-
-fn home_dir() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    doc.trim_on_save = s["files.trimTrailingWhitespace"] == true;
+    doc.newline_on_save = s["files.insertFinalNewline"] == true;
+    doc.wrap_setting = crate::view::WrapMode::from_settings(&s);
 }
 
 pub(crate) fn button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
@@ -956,39 +788,6 @@ pub(crate) fn field_view(m: &EditorModel, focused: bool, placeholder: &str, t: &
     if text.is_empty() { el.child(div().pl_1().text_color(hex(t.muted)).child(placeholder.to_string())) } else { el }
 }
 
-fn explorer_row(ix: usize, row: &Row, selected: bool, t: &Theme, cx: &mut Context<Workbench>) -> Stateful<Div> {
-    let path = row.entry.path.clone();
-    let is_dir = row.entry.is_dir;
-    let chevron: gpui::AnyElement = if is_dir {
-        svg().path(if row.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(14.)).text_color(hex(t.muted)).into_any_element()
-    } else {
-        div().w(px(14.)).into_any_element()
-    };
-    div()
-        .id(("explorer-row", ix))
-        .h(px(22.))
-        .pl(px(8. + 12. * row.depth as f32))
-        .pr_2()
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_size(px(13.))
-        .whitespace_nowrap()
-        .when(selected, |s| s.bg(hex(t.hover)))
-        .hover(|s| s.bg(hex(t.hover)))
-        .child(chevron)
-        .child(svg().path(if is_dir { "icons/folder.svg" } else { "icons/file.svg" }).size(px(15.)).text_color(if is_dir { hex(t.accent) } else { hex(t.muted) }))
-        .child(SharedString::from(row.entry.name.clone()))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if is_dir {
-                this.toggle_dir(path.clone(), cx);
-            } else {
-                this.state.explorer.selected = Some(path.clone());
-                this.open_path(PathBuf::from(&path), cx);
-            }
-        }))
-}
-
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -997,6 +796,13 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // ---- saving, closing and crash recovery (ui::lifecycle)
+        self.attach_window(window, cx);
+        self.schedule_journals(cx);
+        // ---- language servers and breakpoints follow the text (ui::lsp_view)
+        self.sync_documents(cx);
+        // ---- Settings, AI, Remote and Extensions (ui::features)
+        self.features_sync(window, cx);
         let t = self.state.theme;
         let title = self.title();
         if title != self.window_title {
@@ -1008,9 +814,11 @@ impl Render for Workbench {
             main = main.child(self.find_bar(&t, cx));
         }
         // ---- the Source Control diff view takes the editor's place while it is open (ui::scm_view)
-        main = match self.scm_diff(cx) {
-            Some(diff) => main.child(diff),
-            None => main.child(self.editor_area(&t, cx)),
+        // ---- and so does the settings screen (ui::settings_view)
+        main = match (self.settings_screen(&t, cx), self.scm_diff(cx)) {
+            (Some(settings), _) => main.child(settings),
+            (None, Some(diff)) => main.child(diff),
+            (None, None) => main.child(self.editor_area(&t, cx)),
         };
         // ---- Debug Console panel (ui::debug_view)
         if self.state.debug.console_open {
@@ -1043,8 +851,15 @@ impl Render for Workbench {
             .when(self.state.palette.open, |d| d.child(self.palette_overlay(&t, cx)))
             // ---- Go to File (ui::search_view)
             .when(self.state.quick_open.open, |d| d.child(self.quick_open_overlay(&t, cx)))
+            // ---- file tree menu and question box (ui::explorer_view)
+            .children(self.explorer_menu(&t, cx))
+            .children(self.prompt_overlay(&t, cx))
+            // ---- completion list and hover text (ui::lsp_view)
+            .children(self.lsp_popups(&t, cx))
             // ---- Source Control prompts: credentials, branches (ui::scm_view)
-            .when_some(scm_prompt, |d, p| d.child(p));
+            .when_some(scm_prompt, |d, p| d.child(p))
+            // ---- dialogs of Settings, AI, Remote and Extensions (ui::dialog_view)
+            .child(self.features.dialog.clone());
         actions::register(root, cx)
     }
 }
@@ -1075,12 +890,15 @@ impl gpui::EntityInputHandler for Workbench {
             m.set_selections(vec![Selection::new(r.start, r.end)], 0);
         }
         self.state.type_text(text);
+        // ---- completion while typing, not while an input method composes (ui::lsp_view)
+        self.completion_after_typing(text, cx);
         cx.notify();
     }
 
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, w: &mut Window, cx: &mut Context<Self>) {
         let start = range.clone().map(|r| self.chars_from_utf16(r).start).or(self.marked.as_ref().map(|m| m.start)).or(self.state.target().map(|m| m.primary().start()));
         self.replace_text_in_range(range, text, w, cx);
+        self.close_completion();
         let Some(start) = start else { return };
         let len = text.chars().count();
         self.marked = (len > 0).then(|| start..start + len);

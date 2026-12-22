@@ -25,6 +25,39 @@ const FONT_SIZE: f32 = 13.0;
 const CELL_HEIGHT: f32 = 18.0;
 pub const PANEL_HEIGHT: f32 = 260.0;
 
+/// ---- Remote terminals share the panel. tm-remote numbers its shells independently of tm-term, so in the panel
+/// their ids carry this bit; [`route`] turns a panel id back into the service's channel and id.
+const REMOTE: u64 = 1 << 62;
+
+/// A terminal that tm-remote provides.
+pub enum RemoteShell {
+    /// On an SFTP (SSH) connection.
+    Ssh(u64),
+    /// In a local container: an entry of `remote:containers`.
+    Container(Value),
+}
+
+impl RemoteShell {
+    fn call(self, cols: usize, rows: usize) -> (&'static str, Vec<Value>) {
+        match self {
+            RemoteShell::Ssh(conn) => ("remote:shell", vec![json!(conn), json!({ "cols": cols, "rows": rows })]),
+            RemoteShell::Container(c) => ("remote:containerShell", vec![json!({ "engine": c["engine"], "id": c["id"], "name": c["name"], "cols": cols, "rows": rows })]),
+        }
+    }
+}
+
+/// The channel and the service's own id for an operation ("write", "ack", "resize", "kill") on a panel terminal.
+fn route(op: &str, panel_id: u64) -> (String, u64) {
+    if panel_id & REMOTE == 0 {
+        return (format!("pty:{op}"), panel_id);
+    }
+    let mut name = op.to_string();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    (format!("remote:shell{name}"), panel_id & !REMOTE)
+}
+
 /// Grid geometry of the last painted frame, for mouse hit-testing and IME placement.
 #[derive(Clone, Copy, Debug)]
 pub struct TermLayout {
@@ -70,7 +103,8 @@ impl TerminalView {
         let svc = services.clone();
         let writer = cx.background_spawn(async move {
             while let Some((id, bytes)) = queue.next().await {
-                let _ = svc.call("pty:write", vec![json!(id), json!(String::from_utf8_lossy(&bytes))]).await;
+                let (channel, id) = route("write", id);
+                let _ = svc.call(&channel, vec![json!(id), json!(String::from_utf8_lossy(&bytes))]).await;
             }
         });
         let view = cx.entity().downgrade();
@@ -108,15 +142,29 @@ impl TerminalView {
         let (cols, rows) = self.grid_size();
         self.panel.visible = true;
         self.panel.begin_create();
-        let svc = self.services.clone();
         let opts = json!({ "shellId": shell_id, "folder": folder, "cols": cols, "rows": rows });
+        self.create("pty:create", vec![opts], (cols, rows), cx);
+    }
+
+    /// ---- a terminal on a remote server or in a container
+    pub fn new_remote(&mut self, shell: RemoteShell, cx: &mut Context<Self>) {
+        let (cols, rows) = self.grid_size();
+        self.panel.visible = true;
+        self.panel.begin_create();
+        let (channel, args) = shell.call(cols, rows);
+        self.create(channel, args, (cols, rows), cx);
+    }
+
+    fn create(&mut self, channel: &'static str, args: Vec<Value>, (cols, rows): (usize, usize), cx: &mut Context<Self>) {
+        let svc = self.services.clone();
+        let mark = if channel.starts_with("remote:") { REMOTE } else { 0 };
         cx.spawn(async move |this, cx| {
-            let created = svc.call("pty:create", vec![opts]).await;
+            let created = svc.call(channel, args).await;
             let _ = this.update(cx, |t, cx| {
                 match created {
-                    Ok(v) => match v["id"].as_u64() {
+                    Ok(v) => match v["id"].as_u64().map(|id| id | mark) {
                         Some(id) => {
-                            let reply = t.panel.add(id, v["shell"].as_str().unwrap_or("shell"), cols, rows);
+                            let reply = t.panel.add(id, v["shell"].as_str().or(v["title"].as_str()).unwrap_or("shell"), cols, rows);
                             t.send(id, reply);
                             t.error = None;
                         }
@@ -136,7 +184,8 @@ impl TerminalView {
         if let Some(id) = self.panel.active_tab().map(|t| t.id) {
             if let Some(tab) = self.panel.remove(id) {
                 if !tab.exited {
-                    drop(self.services.call("pty:kill", vec![json!(id)]));
+                    let (channel, id) = route("kill", id);
+                    drop(self.services.call(&channel, vec![json!(id)]));
                 }
             }
         }
@@ -167,14 +216,16 @@ impl TerminalView {
     }
 
     pub fn on_event(&mut self, channel: &str, payload: &Value, cx: &mut Context<Self>) {
-        let Some(id) = payload["id"].as_u64() else { return };
+        let mark = if channel.starts_with("remote:") { REMOTE } else { 0 };
+        let Some(id) = payload["id"].as_u64().map(|id| id | mark) else { return };
         match channel {
-            "pty:data" => {
+            "pty:data" | "remote:data" => {
                 let f = self.panel.on_data(id, payload["data"].as_str().unwrap_or(""));
-                drop(self.services.call("pty:ack", vec![json!(id), json!(f.ack)]));
+                let (channel, service_id) = route("ack", id);
+                drop(self.services.call(&channel, vec![json!(service_id), json!(f.ack)]));
                 self.send(id, f.reply);
             }
-            "pty:exit" => self.panel.on_exit(id, payload["code"].as_i64(), payload["signal"].as_i64()),
+            "pty:exit" | "remote:exit" => self.panel.on_exit(id, payload["code"].as_i64(), payload["signal"].as_i64()),
             _ => return,
         }
         cx.notify();
@@ -300,7 +351,8 @@ impl TerminalView {
             if (t.term.cols(), t.term.rows()) != (l.cols, l.rows) {
                 t.term.resize(l.cols, l.rows);
                 if !t.exited {
-                    drop(self.services.call("pty:resize", vec![json!(t.id), json!(l.cols), json!(l.rows)]));
+                    let (channel, id) = route("resize", t.id);
+                    drop(self.services.call(&channel, vec![json!(id), json!(l.cols), json!(l.rows)]));
                 }
                 changed = true;
             }
@@ -709,6 +761,15 @@ mod tests {
         assert_eq!(texts, [(0, 2, "ab"), (2, 2, "cd"), (4, 2, "漢"), (6, 4, "e   ")]);
         let sel = Selection { anchor: GridPoint { line: 0, col: 1 }, head: GridPoint { line: 0, col: 2 } };
         assert_eq!(segments(&row, 0, Some(sel), &t).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["a", "b", "cd", "漢", "e   "]);
+    }
+
+    #[test]
+    fn remote_terminals_use_their_own_channels_and_ids() {
+        assert_eq!(route("write", 7), ("pty:write".to_string(), 7));
+        assert_eq!(route("ack", 7 | REMOTE), ("remote:shellAck".to_string(), 7));
+        assert_eq!(RemoteShell::Ssh(3).call(80, 24), ("remote:shell", vec![json!(3), json!({ "cols": 80, "rows": 24 })]));
+        let (channel, args) = RemoteShell::Container(json!({ "engine": "docker", "id": "abc", "name": "web", "status": "Up" })).call(90, 20);
+        assert_eq!((channel, &args[0]), ("remote:containerShell", &json!({ "engine": "docker", "id": "abc", "name": "web", "cols": 90, "rows": 20 })));
     }
 
     #[test]
