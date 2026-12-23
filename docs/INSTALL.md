@@ -1,4 +1,4 @@
-# Installing TextMason 0.2.0
+# Installing TextMason 0.3.0
 
 Pick your system: [Windows](#windows) · [macOS](#macos) · [Linux](#linux)
 
@@ -8,13 +8,13 @@ TextMason is not code-signed yet, so Windows and macOS warn you the first time y
 
 | Your computer | Download |
 |---|---|
-| Windows 10 or 11, 64-bit | [TextMason_0.2.0_x64-setup.exe](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64-setup.exe) |
-| Windows, company-managed install | [TextMason_0.2.0_x64_en-US.msi](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64_en-US.msi) |
-| Windows, no installation (USB stick) | [TextMason_0.2.0_x64-portable.zip](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64-portable.zip) |
+| Windows 10 or 11, 64-bit | [TextMason_0.3.0_x64-setup.exe](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason_0.3.0_x64-setup.exe) |
+| Windows, company-managed install | [TextMason_0.3.0_x64_en-US.msi](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason_0.3.0_x64_en-US.msi) |
+| Windows, no installation (USB stick) | [TextMason_0.3.0_x64-portable.zip](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason_0.3.0_x64-portable.zip) |
 | Mac with an Apple chip (M1 or later) | Coming soon |
 | Mac with an Intel processor | Coming soon |
-| Ubuntu 22.04+, Debian 12+, Linux Mint 21+ | [TextMason_0.2.0_amd64.deb](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_amd64.deb) |
-| Fedora, openSUSE Tumbleweed | [TextMason-0.2.0-1.x86_64.rpm](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason-0.2.0-1.x86_64.rpm) |
+| Ubuntu 22.04+, Debian 12+, Linux Mint 21+ | [TextMason_0.3.0_amd64.deb](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason_0.3.0_amd64.deb) |
+| Fedora, openSUSE Tumbleweed | [TextMason-0.3.0-1.x86_64.rpm](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason-0.3.0-1.x86_64.rpm) |
 
 There are no builds for Windows on ARM, Linux on ARM, FreeBSD or other Unix systems.
 
@@ -28,7 +28,7 @@ Needs 64-bit Windows 10 or 11.
 
 You don't need administrator rights. TextMason is installed for your user account only.
 
-1. Download `TextMason_0.2.0_x64-setup.exe`. If the browser says the file isn't commonly downloaded, choose **Keep**.
+1. Download `TextMason_0.3.0_x64-setup.exe`. If the browser says the file isn't commonly downloaded, choose **Keep**.
 2. Double-click the file.
 3. If you see **Windows protected your PC**, click **More info**, then **Run anyway**.
 4. Follow the installer and click **Finish**. Windows 10 may download Microsoft's WebView2 component at this step, so stay online.
@@ -37,25 +37,25 @@ You don't need administrator rights. TextMason is installed for your user accoun
 To install without any windows, for example from a script:
 
 ```
-TextMason_0.2.0_x64-setup.exe /S
+TextMason_0.3.0_x64-setup.exe /S
 ```
 
 ### MSI package (for all users, or managed PCs)
 
 This needs administrator rights.
 
-1. Download `TextMason_0.2.0_x64_en-US.msi`.
+1. Download `TextMason_0.3.0_x64_en-US.msi`.
 2. Double-click it and follow the steps, or open **Command Prompt** with **Run as administrator**, go to the download folder and run:
 
    ```
-   msiexec /i TextMason_0.2.0_x64_en-US.msi /qn
+   msiexec /i TextMason_0.3.0_x64_en-US.msi /qn
    ```
 
 Use either the `.exe` or the `.msi`, not both.
 
 ### Portable version
 
-1. Download `TextMason_0.2.0_x64-portable.zip`.
+1. Download `TextMason_0.3.0_x64-portable.zip`.
 2. Right-click it, choose **Extract All…**, and pick a folder you can write to, such as `Documents\TextMason` or a USB stick. Don't run it from inside the zip.
 3. Double-click `textmason.exe` in that folder. If Windows warns you, click **More info**, then **Run anyway**.
 
@@ -64,19 +64,19 @@ Your settings are kept in a `data` folder next to `textmason.exe`. Leave the fil
 ### Remove TextMason from Windows
 
 - **Installer or MSI:** open **Settings → Apps → Installed apps** (**Apps & features** on Windows 10), find **TextMason**, and choose **Uninstall**.
-- **MSI from the command line (as administrator):** `msiexec /x TextMason_0.2.0_x64_en-US.msi /qn`
+- **MSI from the command line (as administrator):** `msiexec /x TextMason_0.3.0_x64_en-US.msi /qn`
 - **Portable:** close TextMason and delete its folder. That also deletes its settings.
 
 ---
 
 ## macOS
 
-> **Coming soon.** The updated Mac version isn't ready to download yet. Any `.dmg` files already in the `releases` folder are an older build that macOS may refuse to open. The steps below are for when the new one is available.
+> **Coming soon.** The updated Mac version isn't ready to download yet. The steps below are for when the new one is available.
 
 The Apple Silicon version needs macOS 11 or later, and the Intel version macOS 10.15 or later. Automated tests run only on a current macOS.
 
 1. Check which Mac you have: **Apple menu → About This Mac**. "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
-2. Download `TextMason_0.2.0_aarch64.dmg` for Apple Silicon, or `TextMason_0.2.0_x64.dmg` for Intel.
+2. Download `TextMason_0.3.0_aarch64.dmg` for Apple Silicon, or `TextMason_0.3.0_x64.dmg` for Intel.
 3. Double-click the `.dmg` file. If the licence appears, click **Agree**.
 4. Drag **TextMason** onto the **Applications** folder.
 5. Eject the TextMason disk image in Finder.
@@ -106,7 +106,7 @@ Needs a 64-bit Intel or AMD computer. TextMason uses the system's WebKitGTK 4.1,
 
 ```bash
 sudo apt update
-sudo apt install ./TextMason_0.2.0_amd64.deb
+sudo apt install ./TextMason_0.3.0_amd64.deb
 ```
 
 Keep the `./` in front of the file name; it tells apt to use the downloaded file.
@@ -114,7 +114,7 @@ Keep the `./` in front of the file name; it tells apt to use the downloaded file
 ### Fedora
 
 ```bash
-sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm
+sudo dnf install ./TextMason-0.3.0-1.x86_64.rpm
 ```
 
 ### openSUSE Tumbleweed
@@ -122,7 +122,7 @@ sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm
 The package is not signed, so zypper needs to be told to accept it:
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./TextMason-0.2.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./TextMason-0.3.0-1.x86_64.rpm
 ```
 
 ### Start it
@@ -141,7 +141,7 @@ sudo zypper remove text-mason    # openSUSE
 
 ## Check that it works
 
-1. Open TextMason and choose **Help → About**. It should say version 0.2.0.
+1. Open TextMason and choose **Help → About**. It should say version 0.3.0.
 2. Create a file, type something, save it, close it and open it again.
 
 ## Optional extras
@@ -159,7 +159,7 @@ TextMason works without these. Install them only for the features you want, then
 
 TextMason doesn't update itself. Close it, download the new version and install it the same way; your settings are kept. For the portable version, copy the new files over the old ones and keep the `data` folder.
 
-Coming from version 0.1.0, your settings and unsaved files are copied the first time 0.2.0 starts. Install your extensions again. The portable version doesn't copy them.
+Coming from 0.2.0, your settings and extensions are kept. Coming from 0.1.0, your settings and unsaved files are copied the first time the new version starts. For 0.1.0 only, install your extensions again. The portable version doesn't copy them.
 
 ## Where your settings are kept
 

@@ -27,21 +27,21 @@ Built with Rust, Tauri and the Monaco editor (MIT). The code is original and cle
 
 ## Installation files
 
-Version 0.2.0, the first release built on the new Rust engine. Download the file for your system from [`releases/0.2.0`](releases/0.2.0).
+Version 0.3.0, built on the Rust engine. Download the file for your system from [`releases/0.3.0`](releases/0.3.0).
 
 | File | System | What it is | Size |
 |---|---|---|---|
-| `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 7 MB |
-| `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
-| `TextMason_0.2.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
-| `TextMason_0.2.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image, coming soon | 8 MB |
-| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image, coming soon | 8 MB |
-| `TextMason_0.2.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 9 MB |
-| `TextMason-0.2.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 9 MB |
+| `TextMason_0.3.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 7 MB |
+| `TextMason_0.3.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
+| `TextMason_0.3.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
+| `TextMason_0.3.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image, coming soon | 8 MB |
+| `TextMason_0.3.0_x64.dmg` | macOS 10.15+, Intel | Disk image, coming soon | 8 MB |
+| `TextMason_0.3.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 9 MB |
+| `TextMason-0.3.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 9 MB |
 
 TextMason uses the web view already built into your system (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux), which keeps the installers small. On Windows 10 the installer downloads WebView2 if it is missing; Windows 11 already has it.
 
-> **Unsigned builds.** Version 0.2.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it.
+> **Unsigned builds.** Version 0.3.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it.
 
 ---
 
@@ -49,13 +49,13 @@ TextMason uses the web view already built into your system (WebView2 on Windows,
 
 **[Step-by-step installation guide](docs/INSTALL.md)** for Windows, macOS and Linux, with uninstalling and troubleshooting. In short:
 
-- **Windows:** run `TextMason_0.2.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
+- **Windows:** run `TextMason_0.3.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
 - **macOS (coming soon):** open the `.dmg`, drag TextMason to **Applications** and open it once. Then click **Open Anyway** in **System Settings → Privacy & Security**.
-- **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.2.0_amd64.deb`
-- **Fedora:** `sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm`
+- **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.3.0_amd64.deb`
+- **Fedora:** `sudo dnf install ./TextMason-0.3.0-1.x86_64.rpm`
 
 ### Upgrading from 0.1.0
-The first time 0.2.0 starts, it copies your settings, unsaved files, backups, personal dictionary and trusted folders from 0.1.0. The old copies are left where they were, and nothing already set in 0.2.0 is overwritten. Extensions are not copied; install them again so you can confirm their permissions. The portable version always starts with its own settings.
+The first time you start it after 0.1.0, TextMason copies your settings, unsaved files, backups, personal dictionary and trusted folders from 0.1.0. The old copies are left where they were, and nothing already set in the new version is overwritten. Extensions are not copied; install them again so you can confirm their permissions. The portable version always starts with its own settings.
 
 ### Optional: Node.js for extensions
 Extensions are written in JavaScript and need [Node.js](https://nodejs.org) 22.15 or newer. Everything else in TextMason works without it. If Node.js is installed somewhere unusual, set `node.path` in Settings.
