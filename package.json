@@ -1,7 +1,7 @@
 {
   "name": "textmason",
   "productName": "TextMason",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "TextMason — Shape Your Text. Your Way.",
   "main": "src/main/main.mjs",
   "author": "TextMason contributors",

@@ -297,7 +297,7 @@ test('blame and graph', async () => {
 test('init, raw command runner, op dispatch, tty guard', async () => {
   const dir = path.join(tmp, 'fresh-init');
   assert.equal(await git.init(dir), dir); allow(dir);
-  const out = await git.raw(dir, ['status', '--short', '--branch']); assert.equal(out.ok, true); assert.match(out.stdout, /## No commits yet on main/);
+  const out = await git.raw(dir, ['status', '--short', '--branch']); assert.equal(out.ok, true); assert.match(out.stdout, /## No commits yet on (main|master)/);
   const bad = await git.raw(dir, ['log']); assert.equal(bad.ok, false); assert.match(bad.stderr, /does not have any commits/);
   await assert.rejects(git.raw(dir, ['add', '-p']), /\[tty\].*terminal/);
   await assert.rejects(git.raw(dir, []), /Invalid Git command/);
