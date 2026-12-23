@@ -75,7 +75,7 @@ The Apple Silicon version needs macOS 11 or later, and the Intel version macOS 1
 
 1. Check which Mac you have: **Apple menu → About This Mac**. "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
 2. Download `TextMason_0.2.0_aarch64.dmg` for Apple Silicon, or `TextMason_0.2.0_x64.dmg` for Intel.
-3. Double-click the `.dmg` file.
+3. Double-click the `.dmg` file. If the licence appears, click **Agree**.
 4. Drag **TextMason** onto the **Applications** folder.
 5. Eject the TextMason disk image in Finder.
 6. Open **TextMason** from Applications. macOS blocks it the first time. Click **Done**, not **Move to Trash**.

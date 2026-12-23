@@ -163,9 +163,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           d=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
-          m=$(mktemp -d) && hdiutil attach -nobrowse -readonly -mountpoint "$m" "$d"
-          codesign --verify --deep --strict --verbose=2 "$m/TextMason.app"; r=$?
-          hdiutil detach "$m"; exit $r
+          m=$(mktemp -d)
+          yes | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$m" "$d" > /dev/null # answers the licence question
+          codesign --verify --deep --strict --verbose=2 "$m/TextMason.app"
+          hdiutil detach "$m"
       - name: The Linux package runs on Ubuntu 22.04 and later
         if: runner.os == 'Linux'
         run: |
