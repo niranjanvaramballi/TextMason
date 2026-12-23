@@ -36,6 +36,11 @@ fn rig(settings: Value) -> Rig {
     build(settings, Box::new(GATE.read().unwrap_or_else(|e| e.into_inner())))
 }
 
+/// A second rig inside one test. Taking the gate again would deadlock as soon as an exclusive test is waiting for it.
+fn rig_within(_outer: &Rig, settings: Value) -> Rig {
+    build(settings, Box::new(()))
+}
+
 fn rig_exclusive(settings: Value) -> Rig {
     build(settings, Box::new(GATE.write().unwrap_or_else(|e| e.into_inner())))
 }
@@ -180,9 +185,9 @@ async fn argument_validation_matches_the_js_messages() {
     assert!(err("tool:run", json!([{}])).await.contains("command"));
     assert!(err("tool:filter", json!([{}])).await.contains("command"));
     assert!(handle(&r.host, "pty:nope", &[]).await.is_none());
-    let bad = rig(json!({"terminal.shell": "/definitely/not/here"}));
+    let bad = rig_within(&r, json!({"terminal.shell": "/definitely/not/here"}));
     assert!(bad.call("pty:create", json!([{}])).await.unwrap_err().contains("Cannot start /definitely/not/here"));
-    let none = rig(json!({"terminal.shell": ""}));
+    let none = rig_within(&r, json!({"terminal.shell": ""}));
     let mut empty = none.ctx.clone();
     empty.platform = "win32";
     empty.env.clear();

@@ -11,6 +11,7 @@ permissions:
   contents: read
 jobs:
   test:
+    timeout-minutes: 40 # a hung test must not hold a build for six hours
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +30,7 @@ jobs:
   # Native app (GPUI, no web view), built in parallel with the Tauri app: phase 1 builds and runs its unit and headless
   # UI tests on all three systems. Not a gate and not packaged until it reaches feature parity with the Tauri app.
   native:
+    timeout-minutes: 60 # a hung test must not hold a build for six hours
     continue-on-error: true
     timeout-minutes: 60
     strategy:
