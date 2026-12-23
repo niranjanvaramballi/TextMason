@@ -27,17 +27,17 @@ Built with Rust, Tauri and the Monaco editor (MIT). The code is original and cle
 
 ## Installation files
 
-Version 0.2.0, the first release built on the new Rust engine. Download the file for your system from the repository's **Releases** page.
+Version 0.2.0, the first release built on the new Rust engine. Download the file for your system from [`releases/0.2.0`](releases/0.2.0).
 
 | File | System | What it is | Size |
 |---|---|---|---|
-| `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 6 MB |
-| `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 7 MB |
+| `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 7 MB |
+| `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
 | `TextMason_0.2.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
-| `TextMason_0.2.0_aarch64.dmg` | macOS 10.15+, Apple Silicon (M1–M4) | Disk image | 7 MB |
-| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 7 MB |
-| `TextMason_0.2.0_amd64.deb` | Debian, Ubuntu, Mint (64-bit) | Package | 8 MB |
-| `TextMason-0.2.0-1.x86_64.rpm` | Fedora, RHEL, openSUSE (64-bit) | Package | 8 MB |
+| `TextMason_0.2.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image | 8 MB |
+| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 8 MB |
+| `TextMason_0.2.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 9 MB |
+| `TextMason-0.2.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 9 MB |
 
 TextMason uses the web view already built into your system (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux), which keeps the installers small. On Windows 10 the installer downloads WebView2 if it is missing; Windows 11 already has it.
 
@@ -47,45 +47,12 @@ TextMason uses the web view already built into your system (WebView2 on Windows,
 
 ## Installation setup
 
-### Windows: installer (.exe)
-1. Double-click `TextMason_0.2.0_x64-setup.exe`.
-2. If **"Windows protected your PC"** appears, click **More info**, then **Run anyway**.
-3. Finish the wizard, then start TextMason from the Start menu.
+**[Step-by-step installation guide](docs/INSTALL.md)** for Windows, macOS and Linux, with uninstalling and troubleshooting. In short:
 
-To uninstall: **Settings → Apps → Installed apps → TextMason → Uninstall**.
-
-### Windows: MSI (.msi)
-- Interactive: double-click the file and follow the prompts.
-- Silent install (admin Command Prompt):
-  ```
-  msiexec /i TextMason_0.2.0_x64_en-US.msi /qn
-  ```
-- Silent uninstall:
-  ```
-  msiexec /x TextMason_0.2.0_x64_en-US.msi /qn
-  ```
-
-### Windows: portable (.zip)
-1. Right-click `TextMason_0.2.0_x64-portable.zip` → **Extract All…** and pick any folder you can write to (for example a USB stick or `Documents\TextMason`).
-2. Double-click `textmason.exe` in that folder. If **"Windows protected your PC"** appears, click **More info**, then **Run anyway**.
-3. Settings, recent files, extensions and unsaved work are kept in the `data` folder next to `textmason.exe`. Keep the file named `portable` beside it: without it TextMason uses the normal per-user settings folder.
-
-Nothing is written to the registry or the Start menu. To remove it, close TextMason and delete the folder. The portable version needs the WebView2 Runtime, which Windows 11 and up-to-date Windows 10 already have; otherwise install it from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
-
-### macOS (.dmg)
-1. Download the disk image for your Mac (**Apple menu → About This Mac**: "Apple M…" means Apple Silicon, "Intel" means Intel).
-2. Open the `.dmg` and drag `TextMason.app` into **Applications**.
-3. First launch: open TextMason once; when macOS blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run:
-   ```
-   xattr -dr com.apple.quarantine /Applications/TextMason.app
-   ```
-
-### Linux (.deb / .rpm)
-```bash
-sudo apt install ./TextMason_0.2.0_amd64.deb      # Debian, Ubuntu, Mint
-sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm   # Fedora, RHEL
-```
-The package manager installs WebKitGTK if it is not already there.
+- **Windows:** run `TextMason_0.2.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
+- **macOS:** open the `.dmg`, drag TextMason to **Applications** and open it once. Then click **Open Anyway** in **System Settings → Privacy & Security**.
+- **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.2.0_amd64.deb`
+- **Fedora:** `sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm`
 
 ### Upgrading from 0.1.0
 The first time 0.2.0 starts, it copies your settings, unsaved files, backups, personal dictionary and trusted folders from 0.1.0. The old copies are left where they were, and nothing already set in 0.2.0 is overwritten. Extensions are not copied; install them again so you can confirm their permissions. The portable version always starts with its own settings.
