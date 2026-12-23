@@ -11,8 +11,8 @@ TextMason is not code-signed yet, so Windows and macOS warn you the first time y
 | Windows 10 or 11, 64-bit | [TextMason_0.2.0_x64-setup.exe](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64-setup.exe) |
 | Windows, company-managed install | [TextMason_0.2.0_x64_en-US.msi](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64_en-US.msi) |
 | Windows, no installation (USB stick) | [TextMason_0.2.0_x64-portable.zip](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64-portable.zip) |
-| Mac with an Apple chip (M1 or later) | [TextMason_0.2.0_aarch64.dmg](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_aarch64.dmg) |
-| Mac with an Intel processor | [TextMason_0.2.0_x64.dmg](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_x64.dmg) |
+| Mac with an Apple chip (M1 or later) | Coming soon |
+| Mac with an Intel processor | Coming soon |
 | Ubuntu 22.04+, Debian 12+, Linux Mint 21+ | [TextMason_0.2.0_amd64.deb](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason_0.2.0_amd64.deb) |
 | Fedora, openSUSE Tumbleweed | [TextMason-0.2.0-1.x86_64.rpm](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.2.0/TextMason-0.2.0-1.x86_64.rpm) |
 
@@ -70,6 +70,8 @@ Your settings are kept in a `data` folder next to `textmason.exe`. Leave the fil
 ---
 
 ## macOS
+
+> **Coming soon.** The updated Mac version isn't ready to download yet. Any `.dmg` files already in the `releases` folder are an older build that macOS may refuse to open. The steps below are for when the new one is available.
 
 The Apple Silicon version needs macOS 11 or later, and the Intel version macOS 10.15 or later. Automated tests run only on a current macOS.
 

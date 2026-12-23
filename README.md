@@ -34,8 +34,8 @@ Version 0.2.0, the first release built on the new Rust engine. Download the file
 | `TextMason_0.2.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 7 MB |
 | `TextMason_0.2.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
 | `TextMason_0.2.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
-| `TextMason_0.2.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image | 8 MB |
-| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 8 MB |
+| `TextMason_0.2.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image, coming soon | 8 MB |
+| `TextMason_0.2.0_x64.dmg` | macOS 10.15+, Intel | Disk image, coming soon | 8 MB |
 | `TextMason_0.2.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 9 MB |
 | `TextMason-0.2.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 9 MB |
 
@@ -50,7 +50,7 @@ TextMason uses the web view already built into your system (WebView2 on Windows,
 **[Step-by-step installation guide](docs/INSTALL.md)** for Windows, macOS and Linux, with uninstalling and troubleshooting. In short:
 
 - **Windows:** run `TextMason_0.2.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
-- **macOS:** open the `.dmg`, drag TextMason to **Applications** and open it once. Then click **Open Anyway** in **System Settings → Privacy & Security**.
+- **macOS (coming soon):** open the `.dmg`, drag TextMason to **Applications** and open it once. Then click **Open Anyway** in **System Settings → Privacy & Security**.
 - **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.2.0_amd64.deb`
 - **Fedora:** `sudo dnf install ./TextMason-0.2.0-1.x86_64.rpm`
 

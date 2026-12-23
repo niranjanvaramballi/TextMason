@@ -57,15 +57,17 @@ jobs:
           if-no-files-found: warn
   # UI acceptance suite (test/uat, ~140 steps) against a test build: cargo feature `uat` plus the unprotected UI, which keep
   # the test hooks. Release builds below enable neither, and the package job checks the shipped binary for the driver.
+  # Windows and Linux are tested, packaged and published apart from macOS: GitHub is often short of Mac machines, and
+  # that must not hold the others back. Each system's own app tests still gate its installers.
   uat:
     needs: test
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &uat-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -116,6 +118,14 @@ jobs:
           name: uat-screenshots-${{ matrix.os }}
           path: reports/uat-shots
           if-no-files-found: ignore
+  uat-mac:
+    needs: test
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps: *uat-steps
   package:
     needs: [test, uat]
     strategy:
@@ -123,12 +133,10 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'nsis,msi' }
-          - { os: macos-latest, target: aarch64-apple-darwin, bundles: 'dmg' }
-          - { os: macos-latest, target: x86_64-apple-darwin, bundles: 'dmg' } # Intel build, cross-compiled (no Intel runners)
           # the oldest supported Ubuntu: the package needs at least the C library of the system it was built on
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'deb,rpm' }
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -195,34 +203,50 @@ jobs:
             target/${{ matrix.target }}/release/bundle/**/*.rpm
             target/${{ matrix.target }}/release/bundle/**/*.deb
             target/${{ matrix.target }}/release/bundle/portable/*.zip
-  # Keeps only the newest installers in the repository: releases/<version>/ is replaced on every green build of main,
-  # and older version folders are removed (they stay in git history and on the Releases page).
-  commit-installers:
+  package-mac:
+    needs: [test, uat-mac]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, bundles: 'dmg' }
+          - { os: macos-latest, target: x86_64-apple-darwin, bundles: 'dmg' } # Intel build, cross-compiled (no Intel runners)
+    runs-on: ${{ matrix.os }}
+    steps: *package-steps
+  # Keeps only the newest installers in the repository's releases/ folder (older ones stay in git history). An artifact
+  # exists only once every check in its packaging job has passed.
+  publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
+    steps: &publish-steps
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: installers, pattern: 'installers-*', merge-multiple: true } # not the native test builds or UAT reports
-      - name: Replace releases/ with this version's installers
+      - name: Commit the installers
         run: |
-          v=$(node -p "require('./package.json').version")
-          git rm -r -q --ignore-unmatch releases
-          rm -rf releases && mkdir -p "releases/$v"
-          find installers -type f -exec cp {} "releases/$v/" \;
-          ls -la "releases/$v"
           git config user.name "TextMason CI"; git config user.email "ci@textmason.invalid"
-          git add releases
-          if git diff --cached --quiet; then echo "no change"; exit 0; fi
-          git commit -m "Installers for $v from ${GITHUB_SHA::7} [skip ci]"
-          git pull --rebase -q origin main
-          git push origin HEAD:main
+          # start again from the newest main if another push gets in first
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            scripts/publish-installers.sh installers
+            if git diff --cached --quiet; then echo "no change"; exit 0; fi
+            git commit -q -m "Installers from ${GITHUB_SHA::7} [skip ci]"
+            if git push -q origin HEAD:main; then git show --stat --format=%s HEAD; exit 0; fi
+          done
+          echo "could not push the installers" >&2; exit 1
+  publish-mac:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package-mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps: *publish-steps
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: [package, package-mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
