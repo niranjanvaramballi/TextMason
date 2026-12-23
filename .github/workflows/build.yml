@@ -211,7 +211,6 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, bundles: 'dmg' }
-          - { os: macos-latest, target: x86_64-apple-darwin, bundles: 'dmg' } # Intel build, cross-compiled (no Intel runners)
     runs-on: ${{ matrix.os }}
     steps: *package-steps
   # Keeps only the newest installers in the repository's releases/ folder (older ones stay in git history). An artifact
@@ -245,9 +244,33 @@ jobs:
     permissions:
       contents: write
     steps: *publish-steps
+  # Intel Macs get their own machines, so a shortage of one kind doesn't hold back the other
+  uat-mac-intel:
+    needs: test
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps: *uat-steps
+  package-mac-intel:
+    needs: [test, uat-mac-intel]
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15-intel, target: x86_64-apple-darwin, bundles: 'dmg' }
+    runs-on: ${{ matrix.os }}
+    steps: *package-steps
+  publish-mac-intel:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package-mac-intel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps: *publish-steps
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package, package-mac]
+    needs: [package, package-mac, package-mac-intel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
