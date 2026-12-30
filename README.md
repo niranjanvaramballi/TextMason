@@ -143,27 +143,14 @@ Code intelligence and debugging use the standard language servers and debug adap
 
 ## For developers
 
-### Run from source
-```bash
-npm install
-npm start
-```
-Requires Node.js 20+ (22 recommended).
+Requires [Rust](https://rustup.rs) (stable) and Node.js 22.15+. On Linux, see the packages in `docs/BUILD.md`.
 
-### Test
 ```bash
-npm test               # unit and integration tests
-npm run test:coverage  # coverage with a hard 95% gate (lines, branches, functions)
-npm run verify         # full release gate: tests + coverage, smoke and UAT
+npm ci
+npm run verify    # UI unit tests, license check, all Rust tests
+npm run build     # installers for this system, in target/release/bundle/
 ```
-Results: `reports/verify-summary.json`, JUnit XML in `reports/junit.xml`.
-
-### Build installers
-```bash
-npm run release        # release gate, then installers for every platform
-npm run package        # installers only (refuses to run unless the gate passed after the last code change)
-```
-Code signing, per-platform builds and CI are described in `docs/BUILD.md`.
+CI, UI acceptance tests and signing are described in `docs/BUILD.md`.
 
 ### Documents
 | File | What it is |
@@ -178,13 +165,12 @@ Code signing, per-platform builds and CI are described in `docs/BUILD.md`.
 
 ### Layout
 ```
-src/main/       Main process: windows, IPC, files, Git, terminal, LSP, debugger, extensions, spell check, trust
-src/indexer/    Background process: Find in Files, Java symbol index, Large File Viewer
-src/preload/    The only bridge between the sandboxed UI and the OS
-src/core/       Pure logic, unit tested
-src/renderer/   Workbench UI on Monaco
-test/           Unit, integration, smoke and UAT suites
-build/          Icon, installer sources, macOS entitlements
+crates/         Back end in Rust: files, search, Git, terminal, spelling, trust, language servers, debugger, extensions, AI, remote
+src-tauri/      The app: window, menu, dialogs, and routing between the UI and the crates
+native/         The new UI in Rust (GPUI), in development
+src/renderer/   The current UI, on Monaco
+src/core/       Pure logic used by the current UI
+test/           UI unit tests and the acceptance tests that drive the real app
 ```
 
 ## License

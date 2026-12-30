@@ -1,8 +1,8 @@
 // Release code protection: produces build/protected/src — an obfuscated, minified copy of TextMason's own code
-// with all test hooks removed. electron-builder packages this copy (see electron-builder.yml `files`).
+// with all test hooks removed. scripts/build-web.mjs puts this copy into the app.
 // Usage: node scripts/protect.mjs            → release build (test hooks stripped)
 //        node scripts/protect.mjs --test     → same obfuscation, test hooks kept (to run the test suites on protected code)
-// Third-party code (Monaco, iconv-lite) is not modified; its license notices ship unchanged.
+// Third-party code (Monaco, xterm.js) is not modified; its license notices ship unchanged.
 import fs from 'node:fs';
 import path from 'node:path';
 import JavaScriptObfuscator from 'javascript-obfuscator';
@@ -30,7 +30,7 @@ const base = {
   reservedNames: ['^monaco$', '^require$', '^define$'], reservedStrings: ['^vs/', '^/', '^textmason'],
 };
 // Hot paths (typing, tokenising, large searches) get lighter settings to keep them fast.
-const LIGHT = /(textTools|encoding|javaSymbols|engine|globs|md5|keyboard|statusbar)\.mjs$/;
+const LIGHT = /(textTools|md5|keyboard|statusbar)\.mjs$/;
 
 let files = 0, inBytes = 0, outBytes = 0;
 for (const file of walk(SRC)) {

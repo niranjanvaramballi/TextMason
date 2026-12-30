@@ -1,6 +1,6 @@
 // Run and Debug (Debug Adapter Protocol): breakpoints in the glyph margin, the Run and Debug side bar view,
 // the floating debug toolbar, the Debug Console panel tab and hover evaluation. Adapters run in the main
-// process (src/main/debug.mjs); this module talks to them over the debug:* channels.
+// back end (crates/tm-dap); this module talks to them over the debug:* channels.
 import { el, icon, invoke, on, basename, dirname, joinPath, samePath, debounce } from '../util.mjs';
 import { registry } from '../commands.mjs';
 import { state, emitter } from '../state.mjs';

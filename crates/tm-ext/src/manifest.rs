@@ -1,5 +1,5 @@
 //! Extension manifests (package.json): validation, activation events, workspace globs and merging of contributions.
-//! Pure logic; `host/extManifest.mjs` is the JavaScript twin the extension host itself imports.
+//! Pure logic; `host/core/extManifest.mjs` is the JavaScript twin the extension host itself imports.
 use crate::semver::{parse_range, parse_semver, satisfies};
 use regex::Regex;
 use serde::Serialize;

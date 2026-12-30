@@ -10,7 +10,6 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { packFolder, zipFiles, readManifest, buildEntry, upsert } from '../scripts/marketplace-entry.mjs';
-import { readZip } from '../src/core/zip.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const samples = path.join(root, 'docs', 'examples', 'extensions');
@@ -18,10 +17,12 @@ const market = path.join(root, 'docs', 'marketplace');
 const script = path.join(root, 'scripts', 'marketplace-entry.mjs');
 const URLS = { download: 'https://example.com/x.zip', homepage: 'https://example.com' };
 
-test('packFolder is reproducible and passes the extension zip reader', () => {
+test('packFolder is reproducible and holds only the extension files', () => {
   const a = packFolder(path.join(samples, 'word-count-plus'));
   assert.deepEqual(a, packFolder(path.join(samples, 'word-count-plus')));
-  const names = readZip(a).map((e) => e.path).sort();
+  const names = []; // names in the zip's central directory
+  for (let i = a.indexOf('PK\x01\x02'); i >= 0; i = a.indexOf('PK\x01\x02', i + 46)) names.push(a.toString('utf8', i + 46, i + 46 + a.readUInt16LE(i + 28)));
+  names.sort();
   assert.deepEqual(names, ['extension.js', 'package.json']);
   assert.equal(readManifest(a).name, 'word-count-plus');
   assert.throws(() => packFolder(os.tmpdir() + path.sep + 'definitely-missing-' + Date.now()), /ENOENT/);

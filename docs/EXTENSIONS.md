@@ -73,7 +73,6 @@ index entry. Installed extensions with a lower version than the index are marked
 
 The index format, how to publish an extension (a pull request to the index repository) and the packaging
 script `scripts/marketplace-entry.mjs` are described in [`marketplace/README.md`](marketplace/README.md).
-The marketplace is part of the Rust (Tauri) build; the older Electron back end does not have these channels.
 
 ## Package layout
 
@@ -285,15 +284,9 @@ A determined extension can still get past the in-process checks, for example by:
 - **Exhausting resources.** An endless loop freezes the host (and with it every extension) until TextMason restarts it or quits; memory exhaustion crashes it.
 - **Racing the file system.** Workspace paths are resolved before the read or write; a link swapped in between can still redirect it.
 
-### Why not the Node.js permission model?
-We tested whether Electron 45's `utilityProcess` honours Node's permission flags
-(`execArgv: ['--permission', '--allow-fs-read=…']`, and `--experimental-permission`). It does not: the flags
-appear in `process.execArgv` but are not applied (`process.permission` is undefined, and file, child-process
-and worker access stay unrestricted; other Node/V8 flags such as `--expose-gc` are ignored too). Running the
-host as a plain `node` child is not an option in release builds, because the `RunAsNode` fuse is off. File
-system and process restrictions are therefore **not** enforced by the operating system. If a future Electron
-applies these flags, the host can be started with `--permission --allow-fs-read=<extension folder>[,<workspace>]`
-(plus `--allow-child-process` only when `process.spawn` is declared) without API changes.
+### Node.js permission model
+The host is a plain Node.js process, started without Node's `--permission` flags. File system and process restrictions
+are therefore **not** enforced by the operating system. Those flags would be a stronger limit and may be added later.
 
 ## Reliability
 

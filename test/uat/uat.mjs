@@ -1,5 +1,5 @@
 // UAT: user journeys driven with real keyboard and mouse input (sendInputEvent) against the running app.
-// Run: TEXTMASON_UAT=test/uat/uat.mjs TEXTMASON_SMOKE_OUT=uat.json electron .   (fixtures: scripts/make-fixtures.js /tmp/fx)
+// Run: node test/uat/launch-tauri.mjs <textmason built with --features uat>
 // Tauri app: node test/uat/launch-tauri.mjs <textmason executable>   (api.host === 'tauri'; input is synthesised in the page)
 import fs from 'node:fs';
 import os from 'node:os';

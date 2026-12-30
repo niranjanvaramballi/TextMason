@@ -1,5 +1,5 @@
 // Language Server Protocol bridge (renderer): document sync, Monaco providers, diagnostics and Problems,
-// rename / workspace edits, status bar and log. The servers themselves run in the main process (src/main/lsp.mjs).
+// rename / workspace edits, status bar and log. The servers themselves are run by the back end (crates/tm-lsp).
 import { invoke, on, el, debounce, basename, relPath } from '../util.mjs';
 import { registry } from '../commands.mjs';
 import { state, emitter } from '../state.mjs';

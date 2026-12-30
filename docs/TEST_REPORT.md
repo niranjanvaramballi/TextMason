@@ -1,5 +1,7 @@
 # TextMason 0.1.0 — Test Report
 
+> Written for version 0.1.0, which was built on Electron. Requirements and test IDs still apply; paths under `src/main`, `src/indexer` and `src/preload` now live in Rust, in `crates/` and `src-tauri/`.
+
 | | |
 |---|---|
 | Date | 2026-12-09 |

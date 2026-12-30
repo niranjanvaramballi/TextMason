@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../src/core/textTools.mjs';
-import { decode, encode, detectEncoding, isBinary, unrepresentable, isValidUtf8 } from '../src/core/encoding.mjs';
 import { compileMonarch, compileLanguageConfiguration, foldingRanges, validateUdl, SAMPLE_UDL } from '../src/core/udl.mjs';
 import { expandArgs, splitCommandLine, parseOutputLine } from '../src/core/tooling.mjs';
 import { outline } from '../src/core/outline.mjs';
@@ -61,25 +60,6 @@ test('eol + case escapes + extended', () => {
   assert.equal(T.applyCaseEscapes('\\Uabc\\E-\\ux'), 'ABC-X');
   assert.equal(T.unescapeExtended('a\\tb\\n\\x41'), 'a\tb\nA');
 });
-test('encoding: UTF-16LE BOM round-trips byte-identical', () => {
-  const buf = encode('Hello ✓\r\n', 'utf16le');
-  assert.equal(detectEncoding(buf), 'utf16le');
-  const d = decode(buf); assert.equal(d.text, 'Hello ✓\r\n'); assert.ok(d.lossless);
-  assert.equal(Buffer.compare(encode(d.text, d.encoding), buf), 0);
-});
-test('encoding: windows-1252 é round-trips; utf8 bom detected', () => {
-  const buf = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
-  const d = decode(buf); assert.equal(d.encoding, 'windows1252'); assert.equal(d.text, 'café'); assert.ok(d.lossless);
-  const b2 = Buffer.from([0xef, 0xbb, 0xbf, 0x41]); const d2 = decode(b2); assert.equal(d2.encoding, 'utf8bom'); assert.equal(d2.text, 'A'); assert.ok(d2.lossless);
-  assert.ok(isValidUtf8(Buffer.from('日本語', 'utf8')));
-});
-test('encoding: lossy bytes flagged; binary detection; unrepresentable', () => {
-  const lossy = decode(Buffer.from([0x41, 0x81, 0x42]), 'windows1252');
-  assert.equal(typeof lossy.lossless, 'boolean');
-  assert.ok(isBinary(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x13, 0x00])));
-  assert.ok(!isBinary(encode('abc', 'utf16le')));
-  assert.deepEqual(unrepresentable('café ✓ 日', 'windows1252'), ['✓', '日']);
-});
 test('UDL compiles and folds', () => {
   assert.deepEqual(validateUdl(SAMPLE_UDL), []);
   const m = compileMonarch(SAMPLE_UDL); assert.ok(m.tokenizer.root.length > 3); assert.deepEqual(m.keyword, ['section', 'end', 'include']);
@@ -112,7 +92,6 @@ test('macro record/play until end', async () => {
 import { md5 } from '../src/core/md5.mjs';
 import { renderMarkdown } from '../src/core/markdown.mjs';
 import { parseEditorConfig, resolveEditorConfig, ecGlobToRegExp } from '../src/core/editorconfig.mjs';
-import { globToRegExp, parseGitignore } from '../src/indexer/globs.mjs';
 import { stripJsonComments } from '../src/core/jsonc.mjs';
 
 test('md5 matches known vectors', () => {
@@ -129,11 +108,5 @@ test('editorconfig resolves sections and root', () => {
   assert.deepEqual(p, { indent_style: 'space', indent_size: '2', end_of_line: 'lf', charset: 'utf-8' });
   assert.ok(ecGlobToRegExp('*.{js,ts}').test('src/x.ts')); assert.ok(!ecGlobToRegExp('lib/*.js').test('src/lib/x.js'));
   assert.equal(parseEditorConfig('root=true').root, true);
-});
-test('globs and gitignore', () => {
-  assert.ok(globToRegExp('*.java').test('src/A.java')); assert.ok(globToRegExp('src/**/*.ts').test('src/a/b/c.ts')); assert.ok(!globToRegExp('src/**/*.ts').test('lib/c.ts'));
-  assert.ok(globToRegExp('*.{md,txt}').test('README.md'));
-  const ig = parseGitignore('node_modules/\n*.log\n!keep.log\n/build\n', '/r');
-  assert.ok(ig('/r/node_modules', true)); assert.ok(ig('/r/a/b.log', false)); assert.ok(!ig('/r/keep.log', false)); assert.ok(ig('/r/build', true)); assert.ok(!ig('/r/src/build', true));
 });
 test('jsonc', () => { assert.deepEqual(JSON.parse(stripJsonComments('{\n // c\n "a": "//x", /* b */ "b": [1,],\n}')), { a: '//x', b: [1] }); });

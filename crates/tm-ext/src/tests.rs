@@ -669,3 +669,102 @@ async fn shutdown_stops_every_host_after_deactivating() {
 
 #[path = "market_tests.rs"]
 mod market_tests;
+
+/// The Token Minimizer sample, every command, through the channels the app uses.
+#[tokio::test(flavor = "multi_thread")]
+async fn token_minimizer_runs_every_command() {
+    let (node, _gate) = need_node!();
+    const ID: &str = "textmason-samples.token-minimizer";
+    const JS: &str = "// header comment\n/** jsdoc */\nfunction add(a, b) {\n    // eslint-disable-next-line no-console\n    console.log(\"http://x.y // not a comment\");   // trailing\n    return a + b;\n}\n";
+    #[derive(Default)]
+    struct Ui { clip: String, edits: Vec<Value>, executed: Vec<String>, pick: Option<&'static str>, undo: bool }
+    let ui = Arc::new(Mutex::new(Ui::default()));
+    let u = ui.clone();
+    let answer: Answer = Arc::new(move |method, p| {
+        let mut s = u.lock().unwrap();
+        Some(Ok(match method {
+            "message.show" if s.undo => if p["items"].as_array().is_some_and(|i| i.contains(&json!("Undo"))) { json!("Undo") } else { Value::Null },
+            "message.show" => p["items"].get(0).cloned().unwrap_or(Value::Null),
+            "quickPick" => s.pick.map_or(Value::Null, |w| json!(p["items"].as_array().unwrap().iter().position(|i| i["label"] == w).unwrap())),
+            "editor.edit" => { s.edits.push(p.clone()); json!(true) }
+            "command.execute" => { s.executed.push(p["command"].as_str().unwrap().into()); json!(true) }
+            "clipboard.write" => { s.clip = p["text"].as_str().unwrap().into(); json!(true) }
+            _ => return None,
+        }))
+    });
+    let r = Rig::with(Some(node), |c| { c.app_version = env!("CARGO_PKG_VERSION").into(); c.renderer_timeout = Duration::from_secs(5); }).with_answer(answer);
+    let clip = || ui.lock().unwrap().clip.clone();
+    let shown = |t: &str| r.events().iter().any(|e| e["method"] == "message.show" && e["params"]["message"].as_str().is_some_and(|m| m.contains(t)));
+    let run = |c: &'static str| { let r = &r; async move { r.ok("ext:executeCommand", json!([format!("tokenMinimizer.{c}")])).await } };
+    let set = |v: Value| { let r = &r; async move { tm_files::handle(&r.host, "store:set", &[json!("settings"), v]).await.unwrap().unwrap(); } };
+
+    let info = r.ok("ext:inspect", json!([samples().join("token-minimizer").to_string_lossy()])).await;
+    assert_eq!((info["id"].as_str(), info["permissions"].as_array().unwrap().len(), info["permissions"][0]["id"].as_str()), (Some(ID), 1, Some("clipboard")));
+    r.ok("ext:install", json!([info["token"]])).await;
+    assert_eq!(r.ok("ext:activate", json!(["onStartup"])).await, json!([ID]));
+    let c = r.ok("ext:contributions", json!([])).await;
+    assert_eq!(c["menus"]["editor/context"].as_array().unwrap().len(), 3);
+    assert!(c["keybindings"].as_array().unwrap().iter().any(|k| k["command"] == "tokenMinimizer.copy" && k["key"] == "Ctrl+Alt+M"));
+
+    assert_eq!(run("copy").await, Value::Null, "no document open");
+    until("asks for a file", || shown("open a file") || shown("Open a file")).await;
+
+    let uri = "file:///ws/src/add.js";
+    r.ok("ext:docEvent", json!(["docOpen", { "uri": uri, "path": "/ws/src/add.js", "languageId": "javascript", "version": 1, "text": JS }])).await;
+    r.ok("ext:docEvent", json!(["active", { "uri": uri, "selections": [] }])).await;
+    until("status bar", || r.notes("status.update").iter().any(|p| p["visible"] == true && p["text"].as_str().unwrap().starts_with("Tokens "))).await;
+    let res = run("copy").await;
+    let whole = clip();
+    assert!(res["lang"] == "c" && res["after"].as_f64() < res["before"].as_f64(), "{res}");
+    assert!(!whole.contains("header comment") && !whole.contains("jsdoc") && !whole.contains("trailing"));
+    assert!(whole.contains("\"http://x.y // not a comment\"") && whole.contains("eslint-disable-next-line"));
+
+    // one selection: only those lines, and Undo is offered
+    let sel = json!([{ "startLineNumber": 3, "startColumn": 1, "endLineNumber": 7, "endColumn": 2 }]);
+    r.ok("ext:docEvent", json!(["active", { "uri": uri, "selections": sel }])).await;
+    run("copyMarkdown").await;
+    assert!(clip().starts_with("add.js (lines 3-7)\n```javascript\nfunction add(a, b) {") && clip().ends_with("}\n```\n"), "{}", clip());
+    ui.lock().unwrap().undo = true;
+    run("replace").await;
+    let e = ui.lock().unwrap().edits.last().unwrap()["edits"].clone();
+    assert_eq!((e.as_array().unwrap().len(), &e[0]["range"]["startLineNumber"], &e[0]["range"]["endLineNumber"]), (1, &json!(3), &json!(7)));
+    until("undo", || ui.lock().unwrap().executed.iter().any(|c| c == "edit.undo")).await;
+    ui.lock().unwrap().undo = false;
+    r.ok("ext:docEvent", json!(["active", { "uri": uri, "selections": [] }])).await;
+    run("replace").await;
+    let e = ui.lock().unwrap().edits.last().unwrap()["edits"][0].clone();
+    assert_eq!((&e["range"], e["text"].as_str()), (&json!({ "startLineNumber": 1, "startColumn": 1, "endLineNumber": 8, "endColumn": 1 }), Some(whole.as_str())));
+
+    ui.lock().unwrap().clip.clear();
+    let stats = run("showStats").await;
+    assert!(stats["steps"].as_array().unwrap().iter().any(|s| s["id"] == "com" && s["saved"].as_f64() > Some(0.0)));
+    until("Copy Minimized button", || clip() == whole).await;
+
+    ui.lock().unwrap().pick = Some("logs");
+    assert_eq!(run("choosePreset").await, "logs");
+    run("copy").await;
+    assert!(clip().contains("// header comment"), "the logs preset keeps code comments");
+    ui.lock().unwrap().pick = None;
+    assert_eq!(run("choosePreset").await, Value::Null, "cancelled");
+    ui.lock().unwrap().pick = Some("code");
+    run("choosePreset").await;
+
+    let log = "file:///ws/app.log";
+    r.ok("ext:docEvent", json!(["docOpen", { "uri": log, "path": "/ws/app.log", "languageId": "plaintext", "version": 1, "text": "2026-12-18T10:00:00.000Z INFO started\n2026-12-18T10:00:01.000Z INFO started\n" }])).await;
+    r.ok("ext:docEvent", json!(["active", { "uri": log, "selections": [] }])).await;
+    run("copy").await;
+    assert_eq!(clip(), "INFO started (×2)\n", ".log files use the logs preset");
+
+    set(json!({ "tokenMinimizer.keepDirectives": false, "tokenMinimizer.includeFileName": false })).await;
+    r.ok("ext:configChanged", json!([])).await;
+    r.ok("ext:docEvent", json!(["active", { "uri": uri, "selections": [] }])).await;
+    run("copy").await;
+    assert!(!clip().contains("eslint-disable"), "keepDirectives is read");
+    run("copyMarkdown").await;
+    assert!(clip().starts_with("```javascript"), "includeFileName is read");
+    set(json!({ "tokenMinimizer.statusBar": false })).await;
+    r.ok("ext:configChanged", json!([])).await;
+    r.ok("ext:docEvent", json!(["docChange", { "uri": uri, "version": 2, "text": "x\n" }])).await;
+    until("status bar hidden", || r.notes("status.update").last().unwrap()["visible"] == false).await;
+    assert!(!r.logs().to_lowercase().contains("error"), "{}", r.logs());
+}

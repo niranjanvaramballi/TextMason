@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { encodeMessage, MessageReader, MAX_HEADER, MAX_MESSAGE, substituteVariables, parseLaunchJson, LAUNCH_TEMPLATES, launchFileText, adapterFor, launchArguments, formatError } from '../src/core/dapProtocol.mjs';
-import { DapClient, breakpointList, externalTerminalCandidates } from '../src/main/debug.mjs';
 
 const bytes = (s) => new TextEncoder().encode(s);
 
@@ -92,25 +91,6 @@ test('launchArguments drops TextMason-only keys; formatError fills variables', (
   assert.equal(formatError({ command: 'next' }), 'next failed');
 });
 
-test('breakpointList validates renderer input', () => {
-  assert.deepEqual(breakpointList([{ line: 3, condition: 'x > 1', hitCondition: '', logMessage: 'v={x}', column: 2, junk: 1 }, { line: 4, column: 'a' }]), [{ line: 3, column: 2, condition: 'x > 1', logMessage: 'v={x}' }, { line: 4 }]);
-  assert.throws(() => breakpointList('x'), /array/);
-  assert.throws(() => breakpointList([{ line: 0 }]), /positive integer/);
-  assert.throws(() => breakpointList([null]), /positive integer/);
-});
-
-test('externalTerminalCandidates: Windows starts the program itself (no cmd.exe parsing); POSIX single-quotes everything', () => {
-  const req = { args: ['python', 'my file.py', "it's", '%PATH%', 'a^b!', '"q"', '~', '[x]'], cwd: '/w d', env: { A: 'x y', B: null } };
-  assert.deepEqual(externalTerminalCandidates(req, 'win32'), [['python', ['my file.py', "it's", '%PATH%', 'a^b!', '"q"', '~', '[x]'], { windowsHide: false }]]);
-  const mac = externalTerminalCandidates(req, 'darwin');
-  assert.equal(mac[0][0], 'osascript');
-  assert.equal(mac[0][1][1], 'tell application "Terminal" to do script "cd \'/w d\' && env \'A=x y\' -u \'B\' \'python\' \'my file.py\' \'it\'\\\\\'\'s\' \'%PATH%\' \'a^b!\' \'\\"q\\"\' \'~\' \'[x]\'; echo; echo \'[process exited — press Enter]\'; read -r _"');
-  const linux = externalTerminalCandidates({ args: ['a'] }, 'linux');
-  assert.deepEqual(linux.map((c) => c[0]), ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xterm']);
-  assert.match(linux[0][1][3], /^cd '\.' && 'a'; echo/);
-  assert.match(externalTerminalCandidates({ args: [''] }, 'linux')[0][1][3], /&& ''/);
-});
-
 test('MessageReader: non-object messages, oversized headers and bodies are rejected; prototype names never substitute', () => {
   const errors = []; const r = new MessageReader((e) => errors.push(e.message));
   assert.deepEqual(r.push(new Uint8Array([...encodeMessage(null), ...encodeMessage([1]), ...encodeMessage(5), ...encodeMessage({ seq: 1 })])), [{ seq: 1 }]);
@@ -123,46 +103,3 @@ test('MessageReader: non-object messages, oversized headers and bodies are rejec
   assert.equal(formatError({ body: { error: { format: '{toString} {a}', variables: { a: 1 } } } }), '{toString} 1');
 });
 
-test('DapClient: requests, error responses, events, reverse requests, timeouts and close', async () => {
-  const toClient = new PassThrough(); const fromClient = new PassThrough();
-  const c = new DapClient({ timeoutMs: 200 }); c.attach(toClient, fromClient);
-  const sent = []; const r = new MessageReader(); fromClient.on('data', (d) => sent.push(...r.push(d)));
-  const write = (m) => toClient.write(encodeMessage(m));
-  const events = []; c.on('event', (e, b) => events.push([e, b]));
-  const errs = []; c.on('protocolError', (e) => errs.push(e.message));
-
-  const p1 = c.request('threads'); const p2 = c.request('next', { threadId: 1 });
-  await new Promise((res) => setImmediate(res));
-  assert.deepEqual(sent.map((m) => [m.seq, m.command]), [[1, 'threads'], [2, 'next']]);
-  write({ seq: 1, type: 'response', request_seq: 1, command: 'threads', success: true, body: { threads: [] } });
-  write({ seq: 2, type: 'response', request_seq: 2, command: 'next', success: false, message: 'notStopped' });
-  write({ seq: 3, type: 'response', request_seq: 99, success: true });
-  const p2r = assert.rejects(p2, /notStopped/);
-  const p3 = c.request('scopes'); await new Promise((res) => setImmediate(res));
-  write({ seq: 30, type: 'response', request_seq: 3, success: true, body: 'odd' }); write({ seq: 31, type: 'event', body: {} });
-  write({ seq: 4, type: 'event', event: 'stopped' });
-  assert.deepEqual(await p1, { threads: [] });
-  await p2r;
-  assert.deepEqual(await p3, {});
-  assert.deepEqual(events, [['stopped', {}]]);
-
-  write({ seq: 5, type: 'request', command: 'weird', arguments: {} });
-  c.reverse = async (cmd) => (cmd === 'ok' ? null : { processId: 5 });
-  await new Promise((res) => setTimeout(res, 20));
-  write({ seq: 6, type: 'request', command: 'runInTerminal' }); write({ seq: 7, type: 'request', command: 'ok' });
-  await new Promise((res) => setTimeout(res, 20));
-  const responses = sent.filter((m) => m.type === 'response');
-  assert.deepEqual(responses.map((m) => [m.request_seq, m.success, m.message || m.body]), [[5, false, 'Unsupported request "weird"'], [6, true, { processId: 5 }], [7, true, {}]]);
-
-  await assert.rejects(c.request('source'), /timed out after 200 ms/);
-  toClient.write(bytes('Bad: 1\r\n\r\n')); await new Promise((res) => setImmediate(res));
-  assert.equal(errs.length, 1);
-  const pending = c.request('scopes');
-  let closed = null; c.on('close', (why) => { closed = why; });
-  toClient.end(); toClient.destroy();
-  await assert.rejects(pending, /closed the connection/);
-  assert.match(closed, /closed/);
-  await assert.rejects(c.request('threads'), /not running/);
-  c.close('again'); c.send({ type: 'event' });
-  fromClient.emit('error', new Error('x'));
-});

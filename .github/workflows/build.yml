@@ -23,7 +23,8 @@ jobs:
         with: { node-version: 22 }
       # the app crate embeds the built UI at compile time, so it must exist before cargo builds it
       - run: npm ci
-      - run: node --test test/build-scripts.test.mjs
+      - run: npm test
+      - run: npm run license-check
       - run: npm run build:web
       # the native GPUI app has its own (non-gating) job below with the system libraries it needs
       - run: cargo test --workspace --exclude textmason-native

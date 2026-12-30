@@ -5,7 +5,6 @@ import path from 'node:path';
 import * as L from '../src/core/lspProtocol.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
-import { which, spawnSpec, findRoot, globalTsserver, workspaceTsserver, pathKey, realPath } from '../src/main/lsp.mjs';
 
 const bytes = (s) => new TextEncoder().encode(s);
 const frame = (obj) => { const b = JSON.stringify(obj); return `Content-Length: ${bytes(b).length}\r\n\r\n${b}`; };
@@ -135,75 +134,3 @@ test('server configs: presets, overrides, user servers first, disabled and inval
   assert.equal(L.CLIENT_CAPABILITIES.textDocument.completion.completionItem.snippetSupport, true);
 });
 
-test('which: PATH lookup with PATHEXT on Windows, extra GUI dirs on POSIX, explicit paths', () => {
-  const files = new Set(['C:\\bin\\tsls.CMD', '/usr/local/bin/gopls', '/home/u/.cargo/bin/rust-analyzer', '/opt/x/clangd', 'C:\\tools\\jdtls.BAT']);
-  const exists = (p) => files.has(p);
-  assert.equal(which('tsls', { platform: 'win32', env: { Path: 'C:\\nope;C:\\bin', PATHEXT: '.EXE;.CMD' }, exists }), 'C:\\bin\\tsls.CMD');
-  assert.equal(which('tsls', { platform: 'win32', env: {}, exists: (p) => p === 'C:\\bin\\tsls.CMD' }), null);
-  assert.equal(which('C:\\tools\\jdtls', { platform: 'win32', env: {}, exists }), 'C:\\tools\\jdtls.BAT');
-  assert.equal(which('C:\\tools\\jdtls.BAT', { platform: 'win32', env: {}, exists }), 'C:\\tools\\jdtls.BAT');
-  assert.equal(which('gopls', { platform: 'darwin', env: { PATH: '/usr/bin', HOME: '/home/u' }, exists }), '/usr/local/bin/gopls');
-  assert.equal(which('rust-analyzer', { platform: 'linux', env: { HOME: '/home/u' }, exists }), '/home/u/.cargo/bin/rust-analyzer');
-  assert.equal(which('/opt/x/clangd', { platform: 'linux', env: {}, exists }), '/opt/x/clangd');
-  assert.equal(which('/opt/x/none', { platform: 'linux', env: {}, exists }), null);
-  assert.equal(which('nothing-here-xyz', { platform: 'linux', env: { PATH: '/usr/bin' } }), null);
-  assert.equal(which('python3.12', { platform: 'win32', env: { PATH: 'C:\\py', PATHEXT: '.EXE' }, exists: (p) => p === 'C:\\py\\python3.12.EXE' }), 'C:\\py\\python3.12.EXE');
-  assert.equal(which('relative\\x', { platform: 'win32', env: {}, exists: () => true }), null);
-  assert.equal(which('node', { platform: process.platform, env: process.env }) !== null, true);
-});
-
-test('spawnSpec: npm .cmd shims run their node script directly; cmd.exe fallback refuses unsafe arguments', () => {
-  const shim = '@ECHO off\r\nSET dp0=%~dp0\r\n"%_prog%"  "%dp0%\\node_modules\\typescript-language-server\\lib\\cli.mjs" %*\r\n';
-  const W = path.win32; const file = 'C:\\npm\\tsls.cmd'; const script = W.join('C:\\npm', 'node_modules\\typescript-language-server\\lib\\cli.mjs');
-  const files = new Set([script, 'C:\\npm\\node.exe']);
-  assert.deepEqual(spawnSpec(file, ['--stdio'], 'win32', { read: () => shim, exists: (p) => files.has(p) }), { command: 'C:\\npm\\node.exe', args: [script, '--stdio'], shell: false });
-  files.delete('C:\\npm\\node.exe');
-  assert.deepEqual(spawnSpec(file, ['a%b'], 'win32', { read: () => shim, exists: (p) => files.has(p), node: () => 'C:\\node\\node.exe' }).command, 'C:\\node\\node.exe');
-  const fallback = { read: () => { throw new Error('unreadable'); }, exists: () => false, node: () => null };
-  assert.deepEqual(spawnSpec('C:\\Program Files\\x\\ls.cmd', ['--stdio', 'a b', 'c(d)'], 'win32', fallback), { command: '"C:\\Program Files\\x\\ls.cmd"', args: ['--stdio', '"a b"', '"c(d)"'], shell: true });
-  for (const bad of ['%PATH%', 'x"y', 'a\nb']) assert.throws(() => spawnSpec('C:\\x\\ls.bat', [bad], 'win32', fallback), /cannot be passed safely/);
-  assert.deepEqual(spawnSpec('C:\\x\\ls.cmd', [], 'win32', { read: () => 'no script here', exists: () => true, node: () => 'n' }), { command: 'C:\\x\\ls.cmd', args: [], shell: true });
-  assert.deepEqual(spawnSpec('C:\\bin\\clangd.exe', ['--x'], 'win32'), { command: 'C:\\bin\\clangd.exe', args: ['--x'], shell: false });
-  assert.deepEqual(spawnSpec('/usr/bin/gopls', [], 'linux'), { command: '/usr/bin/gopls', args: [], shell: false });
-});
-
-test('findRoot: nearest pattern, never above the open folder, folder or file dir as fallback', () => {
-  const P = path.posix; const has = new Set(['/w/proj/package.json', '/w/.git', '/home/u/package.json']);
-  const exists = (p) => has.has(p);
-  assert.equal(findRoot('/w/proj/src/a.ts', ['package.json', '.git'], '/w', { exists, P }), '/w/proj');
-  assert.equal(findRoot('/w/other/a.ts', ['package.json'], '/w', { exists, P }), '/w');
-  assert.equal(findRoot('/home/u/w/a.ts', ['package.json'], '/home/u/w', { exists, P }), '/home/u/w', 'does not climb above the folder');
-  assert.equal(findRoot('/elsewhere/x/a.ts', ['package.json'], '/w', { exists, P }), '/elsewhere/x');
-  assert.equal(findRoot('/home/u/q/a.ts', ['package.json'], null, { exists, P }), '/home/u');
-  const W = path.win32; const wh = new Set(['C:\\p\\pom.xml']);
-  assert.equal(findRoot('C:\\p\\src\\A.java', ['pom.xml'], 'D:\\x', { exists: (p) => wh.has(p), P: W }), 'C:\\p');
-  assert.equal(findRoot('C:\\q\\A.java', ['pom.xml'], 'C:\\q', { exists: (p) => wh.has(p), P: W }), 'C:\\q');
-});
-
-test('TypeScript lookups: global tsserver next to the server, workspace tsserver walking up', () => {
-  const P = path; const js = P.join('/g', 'lib', 'node_modules', 'typescript', 'lib', 'tsserver.js');
-  assert.equal(globalTsserver(P.join('/g', 'bin', 'typescript-language-server'), (p) => p === js), js);
-  assert.equal(globalTsserver('/g/bin/x', () => false), null);
-  const ws = P.join('/w', 'node_modules', 'typescript', 'lib', 'tsserver.js');
-  assert.equal(workspaceTsserver(P.join('/w', 'pkg'), (p) => p === ws), ws);
-  assert.equal(workspaceTsserver(P.join('/w', 'pkg'), () => false), null);
-});
-
-test('pathKey, realPath (symlinks and not-yet-existing files)', () => {
-  assert.equal(pathKey({ Path: 'x' }), 'Path'); assert.equal(pathKey({ PATH: 'x' }), 'PATH'); assert.equal(pathKey({}), 'PATH');
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tm-rp-'))); fs.mkdirSync(path.join(d, 'real'));
-  fs.symlinkSync(path.join(d, 'real'), path.join(d, 'ln'));
-  assert.equal(realPath(path.join(d, 'ln')), path.join(d, 'real'));
-  assert.equal(realPath(path.join(d, 'ln', 'new', 'f.txt')), path.join(d, 'real', 'new', 'f.txt'));
-  fs.rmSync(d, { recursive: true, force: true });
-});
-
-test('which: execute bit on POSIX', { skip: process.platform === 'win32' }, () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-which-')); const f = path.join(d, 'srv');
-  fs.writeFileSync(f, '#!/bin/sh\n'); fs.chmodSync(f, 0o644);
-  assert.equal(which('srv', { env: { PATH: d, HOME: '/nonexistent' } }), null, 'not executable');
-  fs.chmodSync(f, 0o755); assert.equal(which('srv', { env: { PATH: d, HOME: '/nonexistent' } }), f);
-  assert.equal(which('srv', { env: { PATH: 'relative/dir:' + path.relative(process.cwd(), d), HOME: '/nonexistent' } }), null, 'relative PATH entries are ignored');
-  assert.equal(which('./srv', { env: {} }), null, 'relative command paths are resolved by the caller');
-  fs.rmSync(d, { recursive: true, force: true });
-});

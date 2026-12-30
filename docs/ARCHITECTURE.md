@@ -1,48 +1,27 @@
-# TextMason — Architecture
+# TextMason architecture
 
-![TextMason architecture](architecture.svg)
+| Part | Where | What it does |
+|---|---|---|
+| **App shell** | `src-tauri/` | Window, native menu, dialogs, clipboard, close and restore, preview pages. One command, `tm_invoke(channel, args)`, carries every request from the UI |
+| **Routing** | `src-tauri/src/dispatch.rs` | Hands each channel to the crate that owns it |
+| **Services** | `crates/tm-*` | `files`, `search` (also the Java index and large files), `git`, `trust`, `term`, `spell`, `lsp`, `dap`, `ext`, `ai`, `remote`. Each has a `handle` function and its own tests, and knows nothing about Tauri |
+| **Shared interface** | `crates/tm-core` | The `Host` trait: send an event, find the user data folder, ask the user |
+| **Current UI** | `src/renderer`, `src/core` | JavaScript on Monaco and xterm.js, shown in the system web view |
+| **New UI** | `native/` | Rust on GPUI, in development. Calls the same crates directly |
+| **Extension host** | `crates/tm-ext/host` | Runs extensions, which are JavaScript, in a separate Node.js process |
 
-## Processes
-| Process | Code | Responsibilities | Trust |
-|---|---|---|---|
-| **Renderer** | `src/renderer`, `src/core` | Workbench UI, Monaco editor, documents and models, commands/keymap, features (search, bookmarks, macros, clips, tools UI, custom editors, Java navigation) | Untrusted by design: sandboxed, `contextIsolation`, no Node.js, strict CSP, served from `textmason://app` |
-| **Preload bridge** | `src/preload/preload.cjs` | Exposes `window.textmason.invoke/on` for ~60 allow-listed channels and 12 events, plus `pathForFile` for drag & drop | The only platform surface the UI can reach (MOB-01: a mobile shell implements the same API) |
-| **Main** | `src/main` | Windows, menus, protocols, IPC router with sender-frame validation, FileService (decode, safe save, chunking, watcher), Stores + HotExit, ToolService/TerminalService, app lifecycle | Full OS access |
-| **Indexer** | `src/indexer` | Electron `utilityProcess`: Find in Files, Java symbol index (+ disk cache), Large File Viewer indexing and reads | Node.js, no UI; talks to main over `parentPort` |
-| **Preview** | `textmason-preview://<token>/` | Sandboxed iframe that can read only the previewed document's folder | Separate origin, no bridge |
+## A request
+1. The UI calls `window.textmason.invoke('fs:read', path)`, defined in `src-tauri/src/bridge.js`.
+2. `tm_invoke` offers it to the shell, then to `dispatch.rs`, which passes it to `tm-files`.
+3. The result returns as JSON. Progress and later news arrive as events through `window.textmason.on(...)`.
 
-## Key flows
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant R as Renderer (Monaco)
-  participant P as Preload
-  participant M as Main
-  participant I as Indexer
-  U->>R: Ctrl+Click on OrderService
-  R->>P: invoke('java.resolve', {file, src, word, qualifier})
-  P->>M: ipc (sender frame checked)
-  M->>I: postMessage(java.resolve)
-  I-->>M: candidates (file, line, column)
-  M-->>R: result
-  R->>R: create shadow model, Monaco opener → open tab at declaration
-```
+Requests run at the same time, so the UI queues calls whose order matters (terminal input, document changes) and keeps events that arrive before the answer to the request that caused them.
 
-- **Open:** main reads bytes → detects encoding/EOL/binary → checks lossless round trip → text sent in ≤ 4 MB chunks → renderer creates one Monaco model per document (shared by split views).
-- **Edit:** model changes → hot-exit journal written 1 s after typing pauses → dirty state → tab/status bar.
-- **Save:** renderer sends text + encoding + EOL → main checks unrepresentable characters → backs up the old bytes → writes in place (retries if locked) → returns the new mtime so the watcher ignores our own save.
-- **Search in files:** renderer → main → indexer streams batches → Results panel.
-- **Close/exit:** main asks the renderer to flush journals and session, then closes. A crash loses at most ~1 s of typing.
-
-## Security and code protection (release builds)
-| Layer | Control |
-|---|---|
-| Renderer | sandbox, contextIsolation, no nodeIntegration, CSP without `unsafe-eval`, no webviews, `window.open`/navigation denied, permissions denied |
-| IPC | allow-listed channels in preload; every main handler checks the sender is the `textmason://app` main frame; arguments validated |
-| Protocols | `textmason://` serves only the app's own folders (path traversal refused); preview origin serves only one registered folder |
-| Binary integrity | Electron Fuses: RunAsNode off, NODE_OPTIONS off, `--inspect` CLI off, cookie encryption on, **asar integrity validation on**, **load app only from asar** |
-| Debugging | packaged builds disable DevTools, remove the DevTools menu item, close DevTools if opened, and exit when started with `--inspect*`, `--remote-debugging-*` or `--js-flags` |
-| Test hooks | all `TEXTMASON_*` test entry points sit inside `@test-hooks` markers and are **stripped from release builds**; the build fails if any remain |
-| Source protection | `scripts/protect.mjs` obfuscates and minifies all of TextMason's own JavaScript (identifier renaming, encoded string arrays, control-flow flattening, comments removed, no source maps) before packaging |
-
-**Limits (be aware):** code that runs on a user's machine can always be analysed with enough effort. Obfuscation and the controls above make reading, modifying or re-using TextMason's code much harder; they cannot make it impossible. Keep secrets (API keys, licence-signing keys) out of the client entirely. Third-party components (Monaco, iconv-lite) ship unmodified with their licence notices, as their licences require.
+## Security
+- The UI has no direct access to files or programs; it can only use the channels.
+- A strict content security policy applies; previews load from a separate address that serves only the folder being previewed.
+- Programs named by a workspace run only after the user trusts that folder.
+- Passwords and API keys are kept in the system's password store, never in settings.
+- Extensions run in their own process and each needs the user's approval for risky permissions. Node.js extensions are not sandboxed by the operating system; see [EXTENSIONS.md](EXTENSIONS.md).
+- Release builds contain no test driver; CI checks the executable.
+- The UI's own JavaScript is obfuscated in release builds (`scripts/protect.mjs`). This makes the code harder to read, not impossible; no secrets are kept in the app.

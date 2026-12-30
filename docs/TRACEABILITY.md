@@ -1,5 +1,7 @@
 # Traceability — SPEC v1.0 P1 requirements → implementation → verification
 
+> Written for version 0.1.0, which was built on Electron. Requirements and test IDs still apply; paths under `src/main`, `src/indexer` and `src/preload` now live in Rust, in `crates/` and `src-tauri/`.
+
 Legend: **Done** = implemented and verified · **Done\*** = implemented, verified by code review/manual path only (no automated check) · **Partial** = implemented with a stated gap · **Deferred** = moved to P2 with reason.
 Tests: `U:` unit test in `test/*.test.mjs` · `E:` end-to-end check in `test/e2e/smoke.js` (31 checks, run against both the dev build and the packaged asar build) · `R:` restart test `test/e2e/restore.js`.
 

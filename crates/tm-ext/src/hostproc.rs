@@ -1,4 +1,4 @@
-//! The extension host process: Node.js running `host/launch.mjs` (which loads extHost.mjs), supervised from here.
+//! The extension host process: Node.js running `host/main/launch.mjs` (which loads extHost.mjs), supervised from here.
 //! Newline-delimited JSON over stdin/stdout; every message from the host must carry the per-host secret key, so
 //! extension code that writes to the pipe itself cannot pose as the host. A host that dies is restarted with
 //! exponential backoff; an extension that was activating when it died is quarantined until re-enabled.

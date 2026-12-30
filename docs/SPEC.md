@@ -1,5 +1,7 @@
 # TextMason — Software Requirements Specification
 
+> Written for version 0.1.0, which was built on Electron. Requirements and test IDs still apply; paths under `src/main`, `src/indexer` and `src/preload` now live in Rust, in `crates/` and `src-tauri/`.
+
 | Field | Value |
 |---|---|
 | Document | SRS for "TextMason" |

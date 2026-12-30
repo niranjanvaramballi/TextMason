@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/core/gitParse.mjs';
-import { layoutGraph } from '../src/core/gitGraph.mjs';
 
 test('ref, remote name and URL validation', () => {
   for (const ok of ['main', 'feature/x', 'v1.0', 'fix-1_2', 'fonctionnalité']) assert.ok(G.isSafeRefName(ok), ok);
@@ -85,39 +84,3 @@ test('buildTodo validates actions, hashes and the first kept commit', () => {
   assert.deepEqual(G.REBASE_ACTIONS, ['pick', 'reword', 'edit', 'squash', 'fixup', 'drop']);
 });
 
-test('graph lanes: linear history stays in lane 0', () => {
-  const rows = layoutGraph([{ hash: 'c', parents: ['b'] }, { hash: 'b', parents: ['a'] }, { hash: 'a', parents: [] }]);
-  assert.deepEqual(rows.map((r) => [r.lane, r.width]), [[0, 1], [0, 1], [0, 1]]);
-  assert.deepEqual(rows[0].segments, [[0, 0.5, 0, 1, 0]]);
-  assert.deepEqual(rows[1].segments, [[0, 0, 0, 0.5, 0], [0, 0.5, 0, 1, 0]]);
-  assert.deepEqual(rows[2].segments, [[0, 0, 0, 0.5, 0]]);
-});
-
-test('graph lanes: merge opens a second lane that closes at the fork point', () => {
-  // m merges f into a; both come from b
-  const rows = layoutGraph([{ hash: 'm', parents: ['a', 'f'] }, { hash: 'f', parents: ['b'] }, { hash: 'a', parents: ['b'] }, { hash: 'b', parents: [] }]);
-  assert.deepEqual(rows.map((r) => r.lane), [0, 1, 0, 0]);
-  assert.deepEqual(rows[0].segments, [[0, 0.5, 1, 1, 1], [0, 0.5, 0, 1, 0]]);
-  assert.deepEqual(rows[1].segments, [[1, 0, 1, 0.5, 1], [1, 0.5, 1, 1, 1], [0, 0, 0, 1, 0]]); // lane 0 passes straight through
-  assert.deepEqual(rows[3].segments, [[0, 0, 0, 0.5, 0], [1, 0, 0, 0.5, 1]]); // lane 1 converges on b
-  assert.equal(rows[3].width, 2);
-  assert.notEqual(rows[1].colour, rows[0].colour);
-});
-
-test('graph lanes: separate branch tips, freed lanes are reused, merge parent already in a lane', () => {
-  const rows = layoutGraph([
-    { hash: 't1', parents: ['x'] }, { hash: 't2', parents: ['x'] }, // two tips on the same parent
-    { hash: 'x', parents: ['y'] },
-    { hash: 'n', parents: ['y', 'z'] }, // unrelated tip whose second parent is new
-    { hash: 'y', parents: ['z'] }, { hash: 'z', parents: [] },
-  ]);
-  assert.deepEqual(rows.map((r) => r.lane), [0, 1, 0, 1, 0, 0]);
-  const has = (row, seg) => rows[row].segments.some((s) => s.slice(0, 4).join() === seg.join());
-  assert.ok(has(3, [1, 0.5, 1, 1]) && has(3, [1, 0.5, 2, 1]) && has(3, [0, 0, 0, 1])); // n keeps its lane; z gets a new one; lane 0 passes
-  assert.ok(has(4, [1, 0, 0, 0.5])); // both lanes waiting for y converge on it
-  assert.equal(rows[5].width, 3);
-  assert.deepEqual(layoutGraph([]), []);
-  // a freed middle lane is reused by the next new tip; a merge never reuses its own lane for the second parent
-  const r2 = layoutGraph([{ hash: 'a', parents: ['r'] }, { hash: 'b', parents: ['q'] }, { hash: 'c', parents: ['r'] }, { hash: 'q', parents: [] }, { hash: 'd', parents: ['r', 's'] }, { hash: 'r', parents: [] }, { hash: 's', parents: [] }]);
-  assert.deepEqual(r2.map((r) => r.lane), [0, 1, 2, 1, 1, 0, 3]);
-});

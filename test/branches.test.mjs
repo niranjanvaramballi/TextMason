@@ -2,15 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../src/core/textTools.mjs';
-import * as Enc from '../src/core/encoding.mjs';
-import { parseJava, JavaIndex, resolveType, resolveJavaSymbol, findLocalDeclaration } from '../src/core/javaSymbols.mjs';
 import { compileMonarch, compileLanguageConfiguration, foldingRanges, validateUdl } from '../src/core/udl.mjs';
 import { expandArgs, splitCommandLine, parseOutputLine, DEFAULT_TOOLS } from '../src/core/tooling.mjs';
 import { outline, outlineLanguages } from '../src/core/outline.mjs';
 import { MacroRecorder, playMacro, describeStep, NON_RECORDABLE } from '../src/core/macro.mjs';
 import { renderMarkdown } from '../src/core/markdown.mjs';
 import { parseEditorConfig, ecGlobToRegExp, resolveEditorConfig } from '../src/core/editorconfig.mjs';
-import { globToRegExp, parseGitignore } from '../src/indexer/globs.mjs';
 import { stripJsonComments } from '../src/core/jsonc.mjs';
 
 test('BUG-004 regression: regex replace honours lookbehind, anchors, named groups, $&, $$, \\1, case escapes', () => {
@@ -54,62 +51,6 @@ test('textTools: remaining transforms and options', () => {
   assert.equal(T.applyCaseEscapes('plain'), 'plain'); assert.equal(T.applyCaseEscapes('\\LABC\\E\\lX'), 'abcx');
   assert.equal(T.unescapeExtended('\\r\\0\\\\\\u0041'), '\r\0\\A');
   assert.equal(T.joinLines('a  \n  b'), 'ab');
-});
-test('encoding: UTF-16 BE/LE detection, BOM variants, labels, truncated UTF-8, invalid sequences', () => {
-  const be = Buffer.from('hi there!', 'utf16le'); for (let i = 0; i < be.length; i += 2) { const t = be[i]; be[i] = be[i + 1]; be[i + 1] = t; }
-  assert.equal(Enc.detectEncoding(be), 'utf16be');
-  assert.equal(Enc.detectEncoding(Buffer.from('hi there!', 'utf16le')), 'utf16le');
-  const bebom = Enc.encode('Hé', 'utf16be'); assert.deepEqual([...bebom.subarray(0, 2)], [0xfe, 0xff]); assert.equal(Enc.decode(bebom).text, 'Hé');
-  assert.equal(Enc.encodingLabel('utf8'), 'UTF-8'); assert.equal(Enc.encodingLabel('xyz'), 'xyz');
-  assert.equal(Enc.isValidUtf8(Buffer.from([0xe2, 0x82])), false); assert.equal(Enc.isValidUtf8(Buffer.from([0xe2, 0x82]), true), true);
-  for (const bad of [[0xc0, 0x80], [0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf0, 0x80, 0x80, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xff], [0xc3, 0x28]]) assert.equal(Enc.isValidUtf8(Buffer.from(bad)), false, JSON.stringify(bad));
-  assert.equal(Enc.isValidUtf8(Buffer.from('😀', 'utf8')), true);
-  assert.equal(Enc.detectEncoding(Buffer.from([0x41, 0x0])), 'utf8'); assert.equal(Enc.isBinary(Buffer.from([0xef, 0xbb, 0xbf, 0])), false);
-  assert.deepEqual(Enc.unrepresentable('✓✓✓', 'windows1252', 1), ['✓']); assert.deepEqual(Enc.unrepresentable('✓', 'utf16le'), []);
-  assert.equal(Enc.encodingExists('utf8bom'), true); assert.equal(Enc.encodingExists('nope'), false);
-  assert.equal(Enc.decode(Buffer.from([0xef, 0xbb, 0xbf, 0x41]), 'utf8').encoding, 'utf8bom');
-});
-test('javaSymbols: edge cases (annotations, records, static/wildcard nested imports, this/super, generics, var)', () => {
-  const src = `package a;
-import b.Outer.*;
-import static b.Util.helper;
-@interface Marker { String value(); }
-public record Point(int x, int y) { Point { } int sum() { return x + y; } }
-class Holder<T extends Comparable<T>> {
-  private java.util.Map<String, java.util.List<T>> map;
-  Holder() { this(1); }
-  Holder(int n) { super(); }
-  @Override public String toString() { return this.name(); }
-  String name() { var v = new Point(1, 2); for (Point p : list) { p.sum(); } return null; }
-  int[] arr = new int[3], second;
-}
-enum E { A, B(1) { void f() {} }; E() {} E(int i) {} }`;
-  const info = parseJava(src);
-  assert.deepEqual(info.types.map((t) => `${t.kind}:${t.qualified}`), ['annotation:Marker', 'record:Point', 'class:Holder', 'enum:E']);
-  const names = info.members.map((m) => `${m.kind}:${m.name}`);
-  for (const n of ['method:value', 'method:sum', 'constructor:Holder', 'method:toString', 'method:name', 'field:map', 'field:arr', 'field:second', 'enumConstant:A', 'enumConstant:B']) assert.ok(names.includes(n), n + ' / ' + names);
-  assert.ok(info.imports.some((i) => i.static && i.name === 'b.Util.helper'));
-  const ix = new JavaIndex(); ix.update('/a/A.java', src); ix.update('/b/Outer.java', 'package b;\npublic class Outer { public static class Inner {} }');
-  ix.update('/c/Other.java', 'package c;\nclass Point {}'); ix.update('/bad.java', null);
-  const ctx = { file: '/a/A.java', info };
-  assert.equal(resolveType('Inner', ctx, ix)[0].qualified, 'Outer.Inner', 'wildcard import of nested types');
-  assert.equal(resolveType('Point', ctx, ix)[0].file, '/a/A.java');
-  assert.equal(resolveType('Outer.Inner', { file: '/x.java', info: parseJava('package z;') }, ix)[0].qualified, 'Outer.Inner');
-  assert.equal(resolveType('Nope', ctx, ix).length, 0);
-  assert.equal(resolveJavaSymbol({ file: '/a/A.java', src, word: 'name', qualifier: 'this', offset: 0 }, ix)[0].kind, 'method');
-  assert.equal(resolveJavaSymbol({ file: '/a/A.java', src, word: 'sum', qualifier: 'p', offset: src.indexOf('p.sum') }, ix)[0].name, 'sum', 'for-each variable type');
-  assert.equal(resolveJavaSymbol({ file: '/a/A.java', src, word: 'Inner', qualifier: 'Outer', offset: 0 }, ix)[0].qualified, 'Outer.Inner');
-  assert.equal(resolveJavaSymbol({ file: '/a/A.java', src, word: 'sum', qualifier: 'v', offset: src.indexOf('for (') }, ix)[0].owner, 'Point', 'BUG-005 regression: var x = new Point() resolves');
-  assert.equal(findLocalDeclaration('var q = (Foo) obj; q', 'q').type, 'Foo'); assert.equal(findLocalDeclaration('var q = make(); q', 'q').type, 'var');
-  assert.equal(findLocalDeclaration('int x;', 'y'), null);
-  // member of a type defined in a file not yet indexed (readFile fallback)
-  const ix2 = new JavaIndex(); ix2.update('/q/Svc.java', 'package q; public class Svc {}'); ix2.files.delete('/q/Svc.java');
-  const r = resolveJavaSymbol({ file: '/m.java', src: 'package q; class M { Svc s; void f() { s.run(); } }', word: 'run', qualifier: 's', offset: 40 }, ix2, () => 'package q; public class Svc { void run() {} }');
-  assert.equal(r[0].name, 'run');
-  // explicit import of type outside workspace → no guess even if same simple name exists elsewhere
-  const ix3 = new JavaIndex(); ix3.update('/x/List.java', 'package x; public class List {}');
-  assert.equal(resolveType('List', { file: '/a.java', info: parseJava('package a; import java.util.List;') }, ix3).length, 0);
-  assert.equal(resolveType('List', { file: '/a.java', info: parseJava('package a;') }, ix3).length, 1, 'unique simple name fallback');
 });
 test('udl: all rule kinds, case-sensitive, no escape, validation, folding with comments', () => {
   const def = { id: 'x', name: 'X', keywords: { keyword: ['If'], type: ['int'], builtin: ['print'], constant: ['NIL'], custom: ['zz'] }, operators: ['=', '=='], lineComment: '#', blockComment: ['{-', '-}'], strings: ['"'], escape: '', numbers: { hexPrefix: '0x', binPrefix: '0b', hexSuffix: 'h', suffixes: ['L'] }, folding: [['If', 'End'], ['(', ')']], brackets: [['(', ')']] };
@@ -172,10 +113,6 @@ test('editorconfig: tab indent, numeric ranges, comments, sections outside dir',
   assert.deepEqual(resolveEditorConfig('C:\\proj\\a.py', [{ dir: 'C:\\proj', text: '[*.py]\nindent_size = 3' }]), { indent_size: '3' });
   assert.deepEqual(resolveEditorConfig('/elsewhere/a.py', [{ dir: '/proj', text: '[*.py]\nindent_size = 3' }]), { indent_size: '3' });
 });
-test('globs & gitignore edge cases; jsonc strings with escapes', () => {
-  assert.ok(globToRegExp('./src/?.ts').test('src/a.ts')); assert.ok(globToRegExp('[ab]*.md').test('a1.md')); assert.ok(globToRegExp('[!a].md').test('b.md'));
-  assert.ok(globToRegExp('a[b').test('a[b')); assert.ok(globToRegExp('**/x').test('deep/er/x')); assert.ok(globToRegExp('x\\y').test('x/y'));
-  const ig = parseGitignore('# comment\n\n/dist/\nsrc/gen\n', '/r');
-  assert.ok(ig('/r/dist', true)); assert.ok(!ig('/r/dist', false)); assert.ok(ig('/r/src/gen', true)); assert.ok(!ig('/outside/x', false));
+test('jsonc strings with escapes', () => {
   assert.deepEqual(JSON.parse(stripJsonComments('{"a":"q\\"//not","b":1/*x*/}')), { a: 'q"//not', b: 1 });
 });

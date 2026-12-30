@@ -186,7 +186,7 @@ async function openChat() {
 }
 
 export function installAi() {
-  try { on('ai:event', onEvent); } catch { available = false; } // the Electron build has no AI service
+  try { on('ai:event', onEvent); } catch { available = false; }
   registerView('ai', 'AI Assistant', render, () => [
     { icon: 'trash', title: 'New Chat', run: newChat },
     { icon: 'settings', title: 'AI Settings', run: aiSettings },

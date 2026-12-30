@@ -4,34 +4,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
-import * as M from '../src/core/extManifest.mjs';
-import { readZip, safeEntryPath, ZipError } from '../src/core/zip.mjs';
-import { createHost } from '../src/main/extHost.mjs';
+import * as M from '../crates/tm-ext/host/core/extManifest.mjs';
+import { createHost } from '../crates/tm-ext/host/main/extHost.mjs';
 
-const HOST = fileURLToPath(new URL('../src/main/extHost.mjs', import.meta.url));
-
-/** Build a ZIP in memory. entries: [{ name, data, method = 8, symlink, encrypted, crc }] */
-export function makeZip(entries, { zip64 = false } = {}) {
-  const locals = []; const cens = []; let off = 0;
-  for (const e of entries) {
-    const name = Buffer.from(e.name, 'utf8'); const data = Buffer.from(e.data ?? '');
-    const method = e.method ?? 8; const comp = method === 8 ? zlib.deflateRawSync(data) : data;
-    const crc = e.crc ?? zlib.crc32(data);
-    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x800 | (e.encrypted ? 1 : 0), 6); lh.writeUInt16LE(method, 8);
-    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(e.size ?? data.length, 22); lh.writeUInt16LE(name.length, 26);
-    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE((3 << 8) | 20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x800 | (e.encrypted ? 1 : 0), 8); ch.writeUInt16LE(method, 10);
-    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(e.size ?? data.length, 24); ch.writeUInt16LE(name.length, 28);
-    ch.writeUInt32LE(((e.symlink ? 0o120777 : 0o100644) << 16) >>> 0, 38); ch.writeUInt32LE(off, 42);
-    locals.push(lh, name, comp); cens.push(ch, name); off += 30 + name.length + comp.length;
-  }
-  const cd = Buffer.concat(cens); const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(zip64 ? 0xffff : entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
-  return Buffer.concat([...locals, cd, end]);
-}
+const HOST = fileURLToPath(new URL('../crates/tm-ext/host/main/extHost.mjs', import.meta.url));
 
 const base = (extra = {}) => ({ name: 'demo', publisher: 'acme', version: '1.2.3', engines: { textmason: '^0.1.0' }, ...extra });
 
@@ -141,56 +120,7 @@ test('mergeContributions: first extension wins, conflicts reported, languages me
   assert.equal(M.mergeContributions([b]).languages.find((l) => l.id === 'toml').configuration.path, 'c.json');
 });
 
-test('zip reader: stored and deflated entries, directories, top-level checks', () => {
-  const z = makeZip([{ name: 'pkg/', data: '' }, { name: 'pkg/package.json', data: '{"a":1}', method: 0 }, { name: 'pkg/src\\main.js', data: 'x'.repeat(5000) }, { name: 'empty.txt', data: '' }]);
-  const e = readZip(z);
-  assert.deepEqual(e.map((x) => [x.path, x.dir]), [['pkg', true], ['pkg/package.json', false], ['pkg/src/main.js', false], ['empty.txt', false]]);
-  assert.equal(e[1].data.toString(), '{"a":1}'); assert.equal(e[2].data.length, 5000);
-  const latin = makeZip([{ name: 'a.txt', data: 'x' }]); latin.writeUInt16LE(0, latin.length - 22 - 46 - 5 + 8); // clear the UTF-8 flag in the central header
-  assert.equal(readZip(latin)[0].path, 'a.txt');
-});
-
-test('zip reader: rejects traversal, absolute paths, symlinks, bombs and corrupt archives', () => {
-  const bad = (entries, re, opts, zopts) => assert.throws(() => readZip(makeZip(entries, zopts), opts), (e) => e instanceof ZipError && re.test(e.message), String(re));
-  bad([{ name: '../evil.txt', data: 'x' }], /path traversal/);
-  bad([{ name: 'a/../../evil.txt', data: 'x' }], /path traversal/);
-  bad([{ name: '..\\evil.txt', data: 'x' }], /path traversal/);
-  bad([{ name: '/etc/passwd', data: 'x' }], /absolute path/);
-  bad([{ name: 'C:/Windows/x.dll', data: 'x' }], /absolute path/);
-  bad([{ name: '\\\\server\\share\\x', data: 'x' }], /absolute path/);
-  bad([{ name: 'link', data: '/etc/passwd', symlink: true }], /symbolic link/);
-  bad([{ name: 'a.txt', data: 'x', encrypted: true }], /encrypted/);
-  bad([{ name: 'A.txt', data: 'x' }, { name: 'a.txt', data: 'y' }], /duplicate entry/);
-  bad([{ name: 'a.txt', data: 'x', method: 12 }], /unsupported compression method 12/);
-  bad([{ name: 'a.txt', data: 'hello', crc: 1 }], /checksum mismatch/);
-  bad([{ name: 'big.bin', data: Buffer.alloc(2048) }], /expands to more than/, { maxBytes: 1024 });
-  bad([{ name: 'liar.bin', data: Buffer.alloc(4096), size: 10 }], /cannot inflate/); // declared size smaller than real output (zip bomb)
-  bad([{ name: 'a.txt', data: 'x' }], /ZIP64/, {}, { zip64: true });
-  bad([{ name: './', data: '' }], /invalid entry name/);
-  bad([{ name: 'file.txt:secret', data: 'x' }], /character not allowed/); // NTFS alternate data stream
-  for (const n of ['CON', 'aux.txt', 'sub/Nul', 'com1.js', 'LPT9.md', 'prn .txt']) bad([{ name: n, data: 'x' }], /reserved device name/);
-  for (const n of ['trail.', 'trail ', 'dir./x']) bad([{ name: n, data: 'x' }], /may not end with a dot or space/);
-  for (const n of ['a<b', 'a>b', 'a"b', 'a|b', 'a?b', 'a*b']) bad([{ name: n, data: 'x' }], /character not allowed/);
-  bad([{ name: 'a\x01b', data: 'x' }], /invalid entry name/);
-  bad([{ name: 'café.txt', data: 'x' }, { name: 'café.txt', data: 'y' }], /duplicate entry/); // NFC vs NFD
-  bad([{ name: 'a', data: 'x' }, { name: 'a/b', data: 'y' }], /"a" is both a file and a folder/);
-  bad([{ name: 'a/b', data: 'y' }, { name: 'A', data: 'x' }], /is both a file and a folder/);
-  bad([{ name: 'd/', data: '' }, { name: 'd/', data: '' }], /duplicate entry/);
-  bad([{ name: 'f', data: 'x' }, { name: 'f/', data: '' }], /duplicate entry/);
-  assert.deepEqual(readZip(makeZip([{ name: 'conx.txt', data: 'x' }, { name: 'd/', data: '' }, { name: 'd/e.txt', data: 'y' }, { name: 'com10', data: 'z' }])).map((e) => e.path), ['conx.txt', 'd', 'd/e.txt', 'com10']);
-  assert.throws(() => readZip(Buffer.alloc(30)), /no end of central directory/);
-  assert.throws(() => readZip(Buffer.alloc(5)), /too small/);
-  assert.throws(() => readZip('nope'), /expected a Buffer/);
-  assert.throws(() => readZip(Buffer.alloc(2000), { maxBytes: 1000 }), /larger than/);
-  const z = makeZip([{ name: 'a.txt', data: 'hello' }]);
-  const cdOff = z.readUInt32LE(z.length - 6);
-  const broken = Buffer.from(z); broken.writeUInt32LE(0, cdOff); assert.throws(() => readZip(broken), /corrupt central directory/);
-  const badLocal = Buffer.from(z); badLocal.writeUInt32LE(0, 0); assert.throws(() => readZip(badLocal), /corrupt local header/);
-  const truncated = Buffer.from(z); truncated.writeUInt32LE(9999, cdOff + 20); assert.throws(() => readZip(truncated), /truncated entry/);
-  assert.throws(() => safeEntryPath('a\0b'), /invalid entry name/); assert.throws(() => safeEntryPath(''), /invalid entry name/);
-});
-
-// ---- extension host API (in-process; the real utilityProcess path is covered by the integration tests)
+// ---- extension host API (in-process; the real process is covered by crates/tm-ext)
 function hostHarness(exts, { answer = () => null, activateTimeout } = {}) {
   const sent = []; let seq = 1000;
   const host = createHost({ activateTimeout, send: (m) => {

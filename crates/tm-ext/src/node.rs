@@ -7,9 +7,9 @@ pub const NODE_REQUIRED: &str = "Node.js is required to run extensions";
 /// The host uses `Module.registerHooks`, added in Node 22.15 (and 23.5).
 pub const MIN_NODE: (u64, u64) = (22, 15);
 
-pub const EXT_HOST: &str = include_str!("../host/extHost.mjs");
-pub const EXT_MANIFEST: &str = include_str!("../host/extManifest.mjs");
-pub const LAUNCHER: &str = include_str!("../host/launch.mjs");
+pub const EXT_HOST: &str = include_str!("../host/main/extHost.mjs");
+pub const EXT_MANIFEST: &str = include_str!("../host/core/extManifest.mjs");
+pub const LAUNCHER: &str = include_str!("../host/main/launch.mjs");
 
 /// Where Node usually lives when the app was started from a launcher with a minimal PATH (macOS dock, Linux desktop files).
 fn fallback_dirs(platform: &str, program_files: Option<&str>) -> Vec<PathBuf> {
@@ -122,16 +122,5 @@ mod tests {
         let blocked = temp_dir("ext-host-blocked");
         fs::write(blocked.join("host"), "a file where the folder should be").unwrap();
         assert!(write_host_files(&blocked.join("host")).is_err());
-    }
-
-    /// While the JavaScript back end still exists, the embedded copies must be the very files it uses.
-    #[test]
-    fn embedded_copies_match_the_originals() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (copy, original) in [(EXT_HOST, "src/main/extHost.mjs"), (EXT_MANIFEST, "src/core/extManifest.mjs")] {
-            if let Ok(text) = fs::read_to_string(root.join(original)) {
-                assert_eq!(copy, text, "crates/tm-ext/host/ is out of date with {original}");
-            }
-        }
     }
 }
