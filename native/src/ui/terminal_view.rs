@@ -2,10 +2,12 @@
 //! the visible rows of our own emulator ([`crate::terminal`]). Keys reach the shell through a keystroke interceptor
 //! (so the editor's bindings do not fire while the terminal has focus), typed text through the input handler.
 use super::editor_element::{hex, mono_font};
+use super::quick_pick::PickItem;
 use super::text_input::FocusInput;
 use super::workbench::Workbench;
 use crate::services::Services;
 use crate::terminal::emulator::{self, Cell, Color, Point as GridPoint, Selection};
+use crate::terminal::links;
 use crate::terminal::keys::{classify, paste_bytes, Key, KeyAction};
 use crate::terminal::panel::Panel;
 use crate::theme::Theme;
@@ -14,16 +16,21 @@ use futures::StreamExt;
 use gpui::prelude::*;
 use gpui::{
     div, fill, point, px, relative, size, App, Bounds, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollEvent, SharedString, StrikethroughStyle, Style, Subscription, Task, TextAlign, TextRun, UTF16Selection,
+    Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, StrikethroughStyle, Style, Subscription, Task, TextAlign, TextRun, UTF16Selection,
     UnderlineStyle, Window,
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 
 pub const CONTEXT: &str = "Terminal";
 const FONT_SIZE: f32 = 13.0;
 const CELL_HEIGHT: f32 = 18.0;
-pub const PANEL_HEIGHT: f32 = 260.0;
+const PANEL_HEIGHT: f32 = 260.0;
+const MIN_HEIGHT: f32 = 80.0;
+/// Left for the editor above the panel.
+const MIN_ABOVE: f32 = 160.0;
 
 /// ---- Remote terminals share the panel. tm-remote numbers its shells independently of tm-term, so in the panel
 /// their ids carry this bit; [`route`] turns a panel id back into the service's channel and id.
@@ -79,6 +86,22 @@ impl TermLayout {
     }
 }
 
+/// A file location under the pointer. It is a link only once its file has been found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoverLink {
+    tab: u64,
+    line: u64,
+    cols: Range<usize>,
+    /// Line and column in the file, from 1.
+    at: (usize, usize),
+    pub path: Option<PathBuf>,
+}
+
+/// The user clicked a file location: open it (line and column from 1).
+pub struct OpenLocation(pub PathBuf, pub usize, pub usize);
+
+impl gpui::EventEmitter<OpenLocation> for TerminalView {}
+
 pub struct TerminalView {
     pub services: Services,
     pub panel: Panel,
@@ -87,6 +110,14 @@ pub struct TerminalView {
     pub theme: Theme,
     pub layout: Option<TermLayout>,
     pub error: Option<String>,
+    pub height: f32,
+    /// While the panel's upper edge is dragged: where the pointer and the height were at the start.
+    sizing: Option<(Pixels, f32)>,
+    pub link: Option<HoverLink>,
+    /// The folder each shell was started in.
+    started_in: HashMap<u64, String>,
+    /// Text an input method is still composing, shown at the cursor.
+    pub marked: String,
     selecting: bool,
     scroll_rest: f32,
     writes: UnboundedSender<(u64, Vec<u8>)>,
@@ -125,6 +156,11 @@ impl TerminalView {
             theme,
             layout: None,
             error: None,
+            height: PANEL_HEIGHT,
+            sizing: None,
+            link: None,
+            started_in: HashMap::new(),
+            marked: String::new(),
             selecting: false,
             scroll_rest: 0.0,
             writes,
@@ -165,6 +201,9 @@ impl TerminalView {
                     Ok(v) => match v["id"].as_u64().map(|id| id | mark) {
                         Some(id) => {
                             let reply = t.panel.add(id, v["shell"].as_str().or(v["title"].as_str()).unwrap_or("shell"), cols, rows);
+                            if let (0, Some(cwd)) = (mark, v["cwd"].as_str()) {
+                                t.started_in.insert(id, cwd.into());
+                            }
                             t.send(id, reply);
                             t.error = None;
                         }
@@ -183,6 +222,7 @@ impl TerminalView {
     pub fn kill_active(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.panel.active_tab().map(|t| t.id) {
             if let Some(tab) = self.panel.remove(id) {
+                self.started_in.remove(&id);
                 if !tab.exited {
                     let (channel, id) = route("kill", id);
                     drop(self.services.call(&channel, vec![json!(id)]));
@@ -246,6 +286,10 @@ impl TerminalView {
     /// A keystroke while the terminal has focus. Returns true when the terminal used it.
     pub fn on_keystroke(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = ks.modifiers;
+        // the input method gets Enter, Backspace and the arrows while it is composing
+        if !self.marked.is_empty() && !m.control && !m.alt && !m.platform {
+            return false;
+        }
         let key = Key { key: &ks.key, key_char: ks.key_char.as_deref(), ctrl: m.control, alt: m.alt, shift: m.shift, platform: m.platform };
         let app_cursor = self.panel.active_tab().is_some_and(|t| t.term.modes.app_cursor);
         match classify(&key, cfg!(target_os = "macos"), cfg!(windows), app_cursor) {
@@ -296,6 +340,9 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if e.pressed_button.is_none() {
+            return self.hover(e.position, cx);
+        }
         if !self.selecting || e.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -307,14 +354,85 @@ impl TerminalView {
         }
     }
 
-    fn mouse_up(&mut self, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
         self.selecting = false;
+        let mut clicked = false;
         if let Some(t) = self.panel.active_tab_mut() {
             if t.term.selection.is_some_and(|s| s.anchor == s.head) {
                 t.term.selection = None;
+                clicked = !e.modifiers.shift;
+            }
+        }
+        if clicked {
+            let under = self.layout.map(|l| l.hit(e.position).0);
+            if let Some(HoverLink { path: Some(p), at, .. }) = self.link.as_ref().filter(|l| under.is_some_and(|c| c.line == l.line && l.cols.contains(&c.col))) {
+                cx.emit(OpenLocation(p.clone(), at.0, at.1));
             }
         }
         cx.notify();
+    }
+
+    /// The file location in a cell of the active terminal, with its name as it is written there.
+    fn location_at(&self, cell: GridPoint) -> Option<(HoverLink, String)> {
+        // the files of a remote shell are not on this computer
+        let tab = self.panel.active_tab().filter(|t| t.id & REMOTE == 0)?;
+        let (_, row) = tab.term.visible().find(|(line, _)| *line == cell.line)?;
+        let (cols, text): (Vec<usize>, String) = row.cells.iter().enumerate().filter(|(_, c)| c.flags & emulator::SPACER == 0).map(|(x, c)| (x, c.c)).unzip();
+        links::find(&text).into_iter().find_map(|l| {
+            let end = cols.get(l.range.end).copied().unwrap_or(row.cells.len());
+            let cols = *cols.get(l.range.start)?..end;
+            cols.contains(&cell.col).then(|| (HoverLink { tab: tab.id, line: cell.line, cols, at: (l.line, l.column), path: None }, l.file))
+        })
+    }
+
+    /// Find the file under the pointer: relative names count from the folder the shell announced (OSC 7), the one it
+    /// is in now, or the one it was started in.
+    fn hover(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let found = self.layout.and_then(|l| self.location_at(l.hit(at).0));
+        let Some((link, file)) = found else {
+            if self.link.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        if self.link.as_ref().is_some_and(|l| (l.tab, l.line, &l.cols, l.at) == (link.tab, link.line, &link.cols, link.at)) {
+            return;
+        }
+        self.link = Some(link.clone());
+        cx.notify();
+        let tab = self.panel.active_tab();
+        let (announced, exited) = (tab.and_then(|t| t.term.cwd.clone()), tab.is_none_or(|t| t.exited));
+        let (started, svc) = (self.started_in.get(&link.tab).cloned(), self.services.clone());
+        cx.spawn(async move |this, cx| {
+            let now = if exited { None } else { svc.call("pty:cwd", vec![json!(link.tab)]).await.ok().and_then(|v| v.as_str().map(String::from)) };
+            let home = std::env::home_dir().map(|h| h.to_string_lossy().into_owned());
+            let mut folders: Vec<Option<String>> = [announced, now, started].into_iter().filter(Option::is_some).collect();
+            // absolute names need no folder
+            folders.push(None);
+            for cwd in folders {
+                let Some(p) = links::resolve(&file, cwd.as_deref(), home.as_deref(), cfg!(windows)) else { continue };
+                let st = svc.call("fs:stat", vec![json!(p)]).await.unwrap_or(Value::Null);
+                if st["exists"] == true && st["isDir"] != true {
+                    let _ = this.update(cx, |t, cx| {
+                        if let Some(l) = t.link.as_mut().filter(|l| **l == link) {
+                            l.path = Some(PathBuf::from(p));
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The upper edge of the panel is being dragged.
+    fn drag_edge(&mut self, y: Pixels, window_height: Pixels, cx: &mut Context<Self>) {
+        if let Some((from, height)) = self.sizing {
+            let max = (window_height / px(1.) - MIN_ABOVE).max(MIN_HEIGHT);
+            self.height = (height + (from - y) / px(1.)).clamp(MIN_HEIGHT, max);
+            cx.notify();
+        }
     }
 
     fn scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
@@ -403,6 +521,7 @@ impl TerminalView {
                 this.new_terminal(None, None, cx);
                 w.focus(&this.focus_handle, cx);
             })))
+            .child(tool("term-shells", "▾").on_click(|_, w, cx| w.dispatch_action(Box::new(super::actions::NewTerminalWithShell), cx)))
             .child(tool("term-kill", "Kill").on_click(cx.listener(|this, _, w, cx| {
                 this.kill_active(cx);
                 if this.panel.tabs.is_empty() {
@@ -435,14 +554,21 @@ impl Render for TerminalView {
             .flex()
             .px_1()
             .bg(hex(t.bg))
-            .cursor(gpui::CursorStyle::IBeam)
+            .cursor(if self.link.as_ref().is_some_and(|l| l.path.is_some()) { gpui::CursorStyle::PointingHand } else { gpui::CursorStyle::IBeam })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, w, cx| this.mouse_down(e, w, cx)))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.mouse_move(e, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.mouse_up(cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, e: &MouseUpEvent, _, cx| this.mouse_up(e, cx)))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.scroll(e, cx)))
             .child(FocusInput { view: cx.entity(), focus: self.focus_handle.clone() })
             .child(TerminalElement { view: cx.entity() });
-        div().h(px(PANEL_HEIGHT)).flex_none().flex().flex_col().border_t_1().border_color(hex(t.border)).bg(hex(t.bg)).child(self.header(&t, cx)).child(body)
+        let edge = div().id("terminal-edge").debug_selector(|| "terminal-edge".into()).absolute().top(px(-2.)).left_0().w_full().h(px(5.)).cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                this.sizing = Some((e.position.y, this.height));
+                cx.stop_propagation();
+            }),
+        );
+        div().relative().h(px(self.height)).flex_none().flex().flex_col().border_t_1().border_color(hex(t.border)).bg(hex(t.bg)).child(self.header(&t, cx)).child(body).child(edge)
     }
 }
 
@@ -454,14 +580,21 @@ impl gpui::EntityInputHandler for TerminalView {
         Some(UTF16Selection { range: 0..0, reversed: false })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
     }
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked.clear();
+        cx.notify();
+    }
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked.clear();
         self.input(text.as_bytes().to_vec(), cx);
     }
-    /// IME composition is shown by the input method itself; the shell gets the committed text.
-    fn replace_and_mark_text_in_range(&mut self, _: Option<Range<usize>>, _: &str, _: Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) {}
+    /// Text that is still being composed is only shown; the shell gets it once it is committed.
+    fn replace_and_mark_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = text.replace(char::is_control, "");
+        cx.notify();
+    }
     fn bounds_for_range(&mut self, _: Range<usize>, _: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         let l = self.layout?;
         let (r, c) = self.panel.active_tab()?.term.cursor();
@@ -553,6 +686,7 @@ pub struct Frame {
     quads: Vec<gpui::PaintQuad>,
     text: Vec<(gpui::Point<Pixels>, gpui::ShapedLine)>,
     cursor: Vec<gpui::PaintQuad>,
+    composing: Option<(gpui::Point<Pixels>, gpui::ShapedLine)>,
     layout: TermLayout,
 }
 
@@ -590,7 +724,7 @@ impl gpui::Element for TerminalElement {
         let ch = px(CELL_HEIGHT);
         let cols = ((bounds.size.width / cw).floor() as usize).max(2);
         let rows = ((bounds.size.height / ch).floor() as usize).max(1);
-        let mut frame = Frame { quads: vec![fill(bounds, hex(t.bg))], text: vec![], cursor: vec![], layout: TermLayout { origin: bounds.origin, cell: size(cw, ch), cols, rows, first_line: 0 } };
+        let mut frame = Frame { quads: vec![fill(bounds, hex(t.bg))], text: vec![], cursor: vec![], composing: None, layout: TermLayout { origin: bounds.origin, cell: size(cw, ch), cols, rows, first_line: 0 } };
         let Some(tab) = v.panel.active_tab() else { return frame };
         let term = &tab.term;
         frame.layout.first_line = term.first_visible_line();
@@ -625,7 +759,23 @@ impl gpui::Element for TerminalElement {
                 frame.text.push((point(x, top), shaped));
             }
         }
+        if let Some(l) = v.link.as_ref().filter(|l| l.tab == tab.id && l.path.is_some() && l.line >= frame.layout.first_line) {
+            let r = (l.line - frame.layout.first_line) as f32;
+            if r < rows as f32 {
+                let at = point(bounds.left() + cw * l.cols.start as f32, bounds.top() + ch * (r + 1.) - px(2.));
+                frame.cursor.push(fill(Bounds::new(at, size(cw * l.cols.len() as f32, px(1.))), hex(t.syntax.link)));
+            }
+        }
         let (cr, cc) = term.cursor();
+        if !v.marked.is_empty() && !tab.exited {
+            let color = hex(t.fg);
+            let run = TextRun { len: v.marked.len(), font: font.clone(), color, background_color: Some(hex(t.input_bg)), underline: Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false }), strikethrough: None };
+            let shaped = ts.shape_line(SharedString::from(v.marked.clone()), font_size, &[run], None);
+            // near the right edge it moves left, so that its end stays visible
+            let x = (bounds.left() + cw * cc as f32).min(bounds.right() - shaped.width).max(bounds.left());
+            frame.composing = Some((point(x, bounds.top() + ch * cr as f32), shaped));
+            return frame;
+        }
         if term.modes.cursor_visible && term.display_offset == 0 && !tab.exited {
             let wide = term.screen_row(cr).cells.get(cc).is_some_and(|c| c.flags & emulator::WIDE != 0);
             let b = Bounds::new(point(bounds.left() + cw * cc as f32, bounds.top() + ch * cr as f32), size(cw * if wide { 2.0 } else { 1.0 }, ch));
@@ -658,7 +808,31 @@ impl gpui::Element for TerminalElement {
             for q in frame.cursor.drain(..) {
                 window.paint_quad(q);
             }
+            if let Some((origin, line)) = frame.composing.take() {
+                let size = size(line.width, px(CELL_HEIGHT));
+                window.paint_quad(fill(Bounds::new(origin, size), hex(self.view.read(cx).theme.input_bg)));
+                let _ = line.paint(origin, px(CELL_HEIGHT), TextAlign::Left, None, window, cx);
+            }
         });
+        // the pointer leaves the narrow edge at once while it is dragged
+        if self.view.read(cx).sizing.is_some() {
+            let view = self.view.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture && e.pressed_button == Some(MouseButton::Left) {
+                    let height = window.viewport_size().height;
+                    view.update(cx, |v, cx| v.drag_edge(e.position.y, height, cx));
+                }
+            });
+            let view = self.view.clone();
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    view.update(cx, |v, cx| {
+                        v.sizing = None;
+                        cx.notify();
+                    });
+                }
+            });
+        }
         let layout = frame.layout;
         self.view.update(cx, |v, cx| v.set_layout(layout, cx));
     }
@@ -699,6 +873,29 @@ impl Workbench {
         let fh = self.terminal.read(cx).focus_handle.clone();
         window.focus(&fh, cx);
         cx.notify();
+    }
+
+    pub fn new_terminal_with_shell(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.flow(cx, |f| async move {
+            let info = match f.call("pty:info", vec![]).await {
+                Ok(i) => i,
+                Err(e) => {
+                    f.fail(e);
+                    return None;
+                }
+            };
+            let text = |s: &Value, k: &str| s[k].as_str().unwrap_or_default().to_string();
+            let shells = info["shells"].as_array().into_iter().flatten().map(|s| PickItem::new(text(s, "name"), text(s, "path"), s["id"].clone())).collect();
+            let shell = f.pick("Select a shell for the new terminal", shells).await?.value.as_str()?.to_string();
+            f.update(|w, cx| {
+                let folder = w.state.explorer.root.clone();
+                w.terminal.update(cx, |t, cx| t.new_terminal(folder, Some(shell), cx));
+                w.in_window(cx, |w, window, cx| {
+                    let fh = w.terminal.read(cx).focus_handle.clone();
+                    window.focus(&fh, cx);
+                });
+            })
+        });
     }
 
     pub fn kill_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {

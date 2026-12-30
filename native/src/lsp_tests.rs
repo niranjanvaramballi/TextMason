@@ -38,15 +38,6 @@ fn diagnostics_become_character_ranges() {
 }
 
 #[test]
-fn hover_markdown_is_shown_as_text() {
-    let md = "```rust\nfn a(b: &[u8]) -> *const T\n```\n\n---\n\n## Notes\nUse **this** `name` or [the `docs`](https://x.y/z) \\*here\\*.\n\n\nEnd";
-    assert_eq!(hover_text(&json!({"kind": "markdown", "value": md})), "fn a(b: &[u8]) -> *const T\n\nNotes\nUse this name or the docs *here*.\n\nEnd");
-    assert_eq!(hover_text(&json!({"kind": "plaintext", "value": "**kept** "})), "**kept**");
-    assert_eq!(hover_text(&json!(["one", {"language": "c", "value": "int x"}, null])), "one\n\nint x");
-    assert_eq!(hover_text(&Value::Null), "");
-}
-
-#[test]
 fn locations_of_all_shapes() {
     let l = |line, col16| Location { path: "/w/a b.rs".into(), line, col16 };
     let uri = "file:///w/a%20b.rs";
@@ -72,7 +63,7 @@ fn completion_list_filters_while_typing() {
     assert_eq!(labels(&c), ["private_field"]);
     c.step(1);
     assert_eq!(c.selected, 0);
-    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 4, after: 0, text: "private_field".into(), select: 13..13 });
+    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 4, after: 0, text: "private_field".into(), select: 13..13, stops: vec![] });
     m.type_text("(");
     assert!(!c.refilter(&m), "no longer in the word");
     m.set_selections(vec![Selection::caret(1)], 0);
@@ -94,11 +85,11 @@ fn edit_ranges_of_the_server_are_respected() {
     let item = json!([{"label": "bar", "textEdit": {"range": at(0, 3, 6), "newText": "?.bar"}, "filterText": ".bar"}]);
     let c = Completion::new(1, &item, &m, 6).unwrap();
     m.type_text("r");
-    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 4, after: 0, text: "?.bar".into(), select: 5..5 });
+    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 4, after: 0, text: "?.bar".into(), select: 5..5, stops: vec![] });
     let m = model("    foo(x)", 6);
     let both = json!({"itemDefaults": {"editRange": {"insert": at(0, 4, 6), "replace": at(0, 4, 7)}, "insertTextFormat": 2}, "items": [{"label": "form", "textEditText": "for ${1:x} {\n\t$0\n}"}]});
     let c = Completion::new(1, &both, &m, 6).unwrap();
-    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 2, after: 0, text: "for x {\n    \t\n    }".into(), select: 4..5 });
+    assert_eq!(c.insertion(&m).unwrap(), Insertion { before: 2, after: 0, text: "for x {\n    \t\n    }".into(), select: 4..5, stops: vec![4..5, 13..13] });
 }
 
 #[test]

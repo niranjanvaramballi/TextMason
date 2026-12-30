@@ -19,13 +19,16 @@ use serde_json::{json, Value};
 use std::ops::Range;
 use std::path::PathBuf;
 
-type PaletteEntry = (&'static str, String, fn() -> Box<dyn Action>);
+/// Title, keys and what makes the action: TextMason's own commands, then those of extensions.
+type PaletteEntry = (gpui::SharedString, String, std::rc::Rc<dyn Fn() -> Box<dyn Action>>);
 
 pub struct Workbench {
     pub state: State,
     pub services: Services,
     pub focus_handle: FocusHandle,
     pub layout: Option<EditorLayout>,
+    /// The same for the editor group without the keyboard.
+    pub other_layout: Option<EditorLayout>,
     palette: Vec<PaletteEntry>,
     pub(super) explorer_scroll: UniformListScrollHandle,
     /// IME composition range (characters) in the input target.
@@ -45,13 +48,18 @@ pub struct Workbench {
     pub lsp: super::lsp_view::LspUi,
     // ---- Settings, AI, Remote and Extensions (ui::features)
     pub features: super::features::Features,
+    // ---- compare, merge, Git tools, previews and the results panel (ui::panes)
+    pub tools: super::panes::Tools,
+    // ---- File, Edit, Search, View, Text, Language and Tools commands (ui::editing)
+    pub ed: super::editing::EditorUi,
 }
 
 impl Workbench {
     pub fn new(services: Services, events: futures::channel::mpsc::UnboundedReceiver<crate::host::Event>, cx: &mut Context<Self>) -> Self {
         let mac = cfg!(target_os = "macos");
-        let palette = actions::palette(mac);
-        let mut state = State::new(palette.iter().map(|(t, _, _)| *t).collect());
+        let palette = own_commands(&super::editing::load_store(&services, "keybindings"), mac);
+        let mut state = State::new(vec![]);
+        state.set_command_titles(palette.iter().map(|(t, _, _)| t.to_string()).collect());
         let settings = tm_files::settings(services.host());
         state.theme = Theme::by_name(settings["workbench.theme"].as_str().unwrap_or("dark"));
         state.font_size = crate::view::font_size(&settings);
@@ -68,15 +76,25 @@ impl Workbench {
         let focus_handle = cx.focus_handle();
         let (svc, wf, theme) = (services.clone(), focus_handle.clone(), state.theme);
         let terminal = cx.new(|cx| super::terminal_view::TerminalView::new(svc, wf, theme, cx));
-        let (svc, wf) = (services.clone(), focus_handle.clone());
-        let scm = cx.new(|cx| super::scm_view::ScmPanel::new(svc, wf, theme, cx));
+        cx.subscribe(&terminal, |w, _, e: &super::terminal_view::OpenLocation, cx| {
+            w.open_at(e.0.clone(), e.1.saturating_sub(1), e.2.saturating_sub(1), 0, cx);
+            w.in_window(cx, |w, window, cx| window.focus(&w.focus_handle, cx));
+        })
+        .detach();
+        let (svc, wf, me) = (services.clone(), focus_handle.clone(), cx.entity().downgrade());
+        let scm = cx.new(|cx| super::scm_view::ScmPanel::new(svc, me, wf, theme, cx));
         let lifecycle = super::lifecycle::Lifecycle::new(crate::hot_exit::HotExit::new(services.clone()));
         let features = super::features::Features::new(&services, &focus_handle, theme, cx);
+        let ed = super::editing::EditorUi::new(&services, &focus_handle, theme, cx);
+        state.look.apply(&settings);
+        state.sidebar = settings["workbench.sideBar.visible"] != false;
+        let tools = super::panes::Tools::new(&focus_handle, theme, cx);
         Self {
             state,
             services,
             focus_handle,
             layout: None,
+            other_layout: None,
             palette,
             explorer_scroll: UniformListScrollHandle::new(),
             marked: None,
@@ -89,6 +107,8 @@ impl Workbench {
             mouse: Default::default(),
             lsp: Default::default(),
             features,
+            tools,
+            ed,
         }
     }
 
@@ -108,6 +128,10 @@ impl Workbench {
         if self.on_feature_event(channel, payload, cx) {
             return;
         }
+        // ---- large files and user tools (ui::editing)
+        if self.on_editing_event(channel, payload, cx) {
+            return;
+        }
         if channel != "fs:changed" {
             return;
         }
@@ -117,10 +141,19 @@ impl Workbench {
         }
     }
 
+    /// ---- the command palette after a change of the extensions: (title, keys, command id) (ui::ext_host)
+    pub(super) fn set_extension_commands(&mut self, extra: Vec<(String, String, String)>) {
+        self.palette = own_commands(&self.ed.stores.keys, cfg!(target_os = "macos"));
+        self.palette.extend(extra.into_iter().map(|(title, keys, id)| -> PaletteEntry { (title.into(), keys, std::rc::Rc::new(move || Box::new(super::ext_host::RunExtensionCommand(id.clone())) as Box<dyn Action>)) }));
+        self.state.set_command_titles(self.palette.iter().map(|(t, _, _)| t.to_string()).collect());
+    }
+
     // ---- commands
 
     pub fn edit(&mut self, cmd: EditCmd, cx: &mut Context<Self>) {
         self.marked = None;
+        // ---- macros (ui::macros_view)
+        self.record_key(cmd);
         // ---- keys of the completion list (ui::lsp_view)
         if self.completion_key(cmd, cx) {
             return;
@@ -129,7 +162,7 @@ impl Workbench {
         if let Outcome::Explorer(act) = self.state.edit(cmd) {
             self.in_window(cx, move |this, window, cx| this.explorer_act(act, window, cx));
         }
-        self.completion_after_key(cmd);
+        self.completion_after_key(cmd, cx);
         self.reveal_explorer_selection();
         cx.notify();
     }
@@ -138,6 +171,8 @@ impl Workbench {
         if !shift && self.completion_key(EditCmd::Enter, cx) {
             return;
         }
+        // ---- macros (ui::macros_view)
+        self.record_key(EditCmd::Enter);
         match self.state.edit(if shift { EditCmd::ShiftEnter } else { EditCmd::Enter }) {
             Outcome::RunCommand(i) => {
                 if let Some((_, _, make)) = self.palette.get(i) {
@@ -156,12 +191,15 @@ impl Workbench {
 
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.state.copy_text().filter(|t| !t.is_empty()) {
+            // ---- Paste from History (ui::clips)
+            self.remember_copied(&t);
             cx.write_to_clipboard(ClipboardItem::new_string(t));
         }
     }
 
     pub fn cut(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.state.cut().filter(|t| !t.is_empty()) {
+            self.remember_copied(&t);
             cx.write_to_clipboard(ClipboardItem::new_string(t));
         }
         cx.notify();
@@ -177,10 +215,14 @@ impl Workbench {
     pub fn new_file(&mut self, cx: &mut Context<Self>) {
         self.state.new_untitled();
         let svc = self.services.clone();
+        let encoding = self.default_encoding();
         if let Some(d) = self.state.doc_mut() {
             apply_settings(&svc, &mut d.doc);
             // ---- the files.eol setting
-            d.doc.eol = crate::settings::new_file_eol(&tm_files::settings(svc.host())).unwrap_or(d.doc.eol);
+            d.doc.eol = d.doc.rules.eol.or(crate::settings::new_file_eol(&tm_files::settings(svc.host()))).unwrap_or(d.doc.eol);
+            // ---- the encoding of new files (ui::files)
+            let encoding = d.doc.rules.encoding.clone().unwrap_or(encoding.into());
+            d.doc.set_encoding(&encoding);
         }
         cx.notify();
     }
@@ -231,19 +273,27 @@ impl Workbench {
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // ---- opening a file closes the settings screen and the Source Control diff view
+        // ---- opening a file closes the settings screen
         self.features.settings.model.open = false;
-        self.scm.update(cx, |s, cx| s.close_diff(cx));
         if let Some(i) = self.state.find_open_path(&path) {
             self.state.activate(i);
             cx.notify();
             return;
         }
+        // ---- very big files open in their own viewer (ui::large_view)
+        let big = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= self.large_threshold());
+        if big { self.open_large(path, None, cx) } else { self.open_text(path, cx) }
+    }
+
+    /// Load a file into the editor, whatever its size.
+    pub fn open_text(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let svc = self.services.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = load_document(&svc, path).await;
+            let loaded = load_document(&svc, path.clone()).await;
             let _ = this.update(cx, |this, cx| {
                 match loaded {
+                    // ---- binary files open in the hex view (ui::hex_pane)
+                    Err(e) if e.ends_with(BINARY) => this.open_hex(path, cx),
                     Ok(mut doc) => {
                         apply_settings(&this.services, &mut doc);
                         if !doc.lossless {
@@ -266,15 +316,6 @@ impl Workbench {
         drop(self.services.call("fs:watch", vec![Value::Array(paths)]));
     }
 
-    pub fn toggle_eol(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.state.doc_mut() {
-            d.doc.eol = if d.doc.eol == "LF" { "CRLF" } else { "LF" };
-            // a line-ending change has to be saved even though the text is the same
-            d.doc.model.mark_saved_version(u64::MAX);
-        }
-        cx.notify();
-    }
-
     pub fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.state.cycle_tab(forward);
         cx.notify();
@@ -287,6 +328,7 @@ impl Workbench {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.state.sidebar = !self.state.sidebar;
+        self.save_settings(json!({ "workbench.sideBar.visible": self.state.sidebar }));
         cx.notify();
     }
 
@@ -329,11 +371,18 @@ impl Workbench {
 
     // ---- mouse
 
-    fn scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+    fn scroll(&mut self, group: usize, e: &ScrollEvent, cx: &mut Context<Self>) {
         let cw = self.layout.as_ref().map_or(px(8.), |l| l.char_width);
-        let lh = px(crate::view::line_height(self.state.font_size));
+        let lh = px(crate::view::line_height(self.state.text_size()));
         let d = e.delta.pixel_delta(lh);
-        self.state.scroll_by(-(d.y / lh), -(d.x / cw));
+        // ---- Ctrl+wheel changes the text size (ui::view_commands)
+        if e.modifiers.secondary(cx) {
+            if d.y != px(0.) {
+                self.zoom(Some(if d.y > px(0.) { 1 } else { -1 }), cx);
+            }
+            return;
+        }
+        self.state.scroll_group(group, -(d.y / lh), -(d.x / cw));
         cx.notify();
     }
 
@@ -359,8 +408,11 @@ impl Workbench {
         [doc, folder, Some("TextMason".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" — ")
     }
 
-    fn title_bar(&self, t: &Theme) -> Div {
-        div().h(px(30.)).flex_none().flex().items_center().justify_center().bg(hex(t.title_bg)).border_b_1().border_color(hex(t.border)).text_color(hex(t.muted)).text_size(px(12.)).child(self.title())
+    fn title_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let bar = div().h(px(30.)).flex_none().flex().items_center().bg(hex(t.title_bg)).border_b_1().border_color(hex(t.border)).text_color(hex(t.muted)).text_size(px(12.));
+        let title = div().flex_1().min_w_0().flex().justify_center().overflow_hidden().whitespace_nowrap().child(self.title());
+        // ---- on macOS the menus are at the top of the screen (ui::menu_bar)
+        if cfg!(target_os = "macos") { bar.child(title) } else { bar.px_1().child(self.menu_bar_labels(t, cx)).child(title) }
     }
 
     fn activity_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
@@ -415,6 +467,10 @@ impl Workbench {
             .child(item("act-ai", "icons/ai.svg", self.state.sidebar && self.state.side_view == SideView::Ai).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Ai, cx))))
             .child(item("act-remote", "icons/remote.svg", self.state.sidebar && self.state.side_view == SideView::Remote).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Remote, cx))))
             .child(item("act-extensions", "icons/extensions.svg", self.state.sidebar && self.state.side_view == SideView::Extensions).on_click(cx.listener(|this, _, _, cx| this.feature_clicked(SideView::Extensions, cx))))
+            // ---- Outline, Clip Library, Macros & Tools (ui::side_views)
+            .children([("act-outline", "icons/outline.svg", SideView::Outline), ("act-clips", "icons/clips.svg", SideView::Clips), ("act-macros", "icons/macros.svg", SideView::Macros)].map(|(id, icon, view)| {
+                item(id, icon, self.state.sidebar && self.state.side_view == view).on_click(cx.listener(move |this, _, _, cx| this.switch_side_view(view, cx)))
+            }))
             .child(item("act-palette", "icons/command.svg", self.state.palette.open).on_click(cx.listener(|this, _, _, cx| this.open_palette(cx))))
             .child(div().flex_1())
             // ---- Settings (ui::settings_view)
@@ -433,6 +489,10 @@ impl Workbench {
             SideView::Git => Some(self.scm_sidebar(cx)),
             // ---- AI, Remote and Extensions, drawn below at their own width
             SideView::Ai | SideView::Remote | SideView::Extensions => None,
+            // ---- Outline, Clip Library, Macros & Tools (ui::side_views, ui::clips, ui::macros_view)
+            SideView::Outline => Some(self.outline_panel(t, cx)),
+            SideView::Clips => Some(self.clips_panel(t, cx)),
+            SideView::Macros => Some(self.macros_panel(t, cx)),
         };
         if let Some((view, width)) = self.feature_panel(t, cx) {
             return div().w(px(width)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
@@ -443,9 +503,12 @@ impl Workbench {
         self.explorer_panel(t, cx)
     }
 
-    fn tab_strip(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
-        let tabs = self.state.docs.iter().enumerate().map(|(i, d)| {
-            let active = self.state.active == Some(i);
+    /// The tabs of an editor group.
+    fn tab_strip(&self, group: usize, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let g = &self.state.groups.list[group];
+        let tabs = g.tabs.iter().filter_map(|id| self.state.index_of(*id)).map(|i| (i, &self.state.docs[i])).map(|(i, d)| {
+            // ---- a comparison, preview … in front has the only lit tab (ui::panes)
+            let active = g.active == Some(d.id) && self.pane_in_front().is_none();
             let mark: gpui::AnyElement = if d.doc.is_dirty() {
                 div().w(px(16.)).flex().justify_center().text_color(hex(t.fg)).child("●").into_any_element()
             } else {
@@ -461,6 +524,7 @@ impl Workbench {
                     .child(svg().path("icons/close.svg").size(px(12.)).text_color(hex(t.muted)))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
+                        this.enter_group(group);
                         this.close_tab(i, w, cx);
                     }))
                     .into_any_element()
@@ -484,16 +548,22 @@ impl Workbench {
                 .children(self.features.remote.model.docs.get(&d.id).map(|r| div().text_size(px(11.)).text_color(hex(t.muted)).child(r.host.clone())))
                 .child(mark)
                 .when(active, |s| s.border_t_2().border_color(hex(t.accent)))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, w, cx| this.close_tab(i, w, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, w, cx| {
+                    this.enter_group(group);
+                    this.close_tab(i, w, cx);
+                }))
+                .debug_selector(|| format!("tab-{group}-{}", d.doc.title()))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.enter_group(group);
                     this.state.activate(i);
-                    // ---- a tab click closes the settings screen and the Source Control diff view
+                    // ---- a tab click closes the settings screen
                     this.features.settings.model.open = false;
-                    this.scm.update(cx, |s, cx| s.close_diff(cx));
                     cx.notify();
                 }))
         });
         div().h(px(34.)).flex_none().flex().bg(hex(t.tab_bg)).border_b_1().border_color(hex(t.border)).children(tabs)
+            // ---- comparisons, merges, previews … (ui::panes)
+            .children(if group == 0 || self.pane_in_front().is_some() { self.pane_tabs(t, cx) } else { vec![] })
     }
 
     fn find_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
@@ -564,10 +634,25 @@ impl Workbench {
         bar
     }
 
-    fn editor_area(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+    /// The editor groups side by side or one above the other, each with its tabs.
+    fn editor_groups(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let stacked = self.state.groups.stacked;
+        let sides = (0..self.state.groups.list.len()).map(|g| {
+            let edge = div().id(("group", g)).flex_1().min_w_0().min_h_0().flex().flex_col().border_color(hex(t.border));
+            let edge = match (g, stacked) {
+                (0, _) => edge,
+                (_, true) => edge.border_t_1(),
+                (_, false) => edge.border_l_1(),
+            };
+            edge.child(self.tab_strip(g, t, cx)).child(self.editor_area(g, t, cx))
+        });
+        div().flex_1().min_h_0().flex().map(|d| if stacked { d.flex_col() } else { d }).children(sides.collect::<Vec<_>>())
+    }
+
+    fn editor_area(&self, group: usize, t: &Theme, cx: &mut Context<Self>) -> Div {
         let area = div().flex_1().min_h_0().flex().overflow_hidden().bg(hex(t.bg));
-        if self.state.doc().is_none() {
-            let keys = |title: &str| self.palette.iter().find(|(t, _, _)| *t == title).map_or(String::new(), |(_, k, _)| k.clone());
+        if self.state.shown_in(group).is_none() {
+            let keys = |title: &str| self.palette.iter().find(|(t, _, _)| t.as_ref() == title).map_or(String::new(), |(_, k, _)| k.clone());
             let line = |label: &str, title: &str| div().flex().gap_4().child(div().w(px(160.)).child(label.to_string())).child(div().text_color(hex(t.fg)).child(keys(title)));
             return area.items_center().justify_center().child(
                 div()
@@ -577,25 +662,35 @@ impl Workbench {
                     .text_size(px(13.))
                     .text_color(hex(t.muted))
                     .child(div().text_size(px(22.)).text_color(hex(t.fg)).pb_2().child("TextMason"))
-                    .child(line("Command Palette", "View: Command Palette"))
+                    .child(line("Command Palette", "View: Command Palette…"))
                     .child(line("Open File", "File: Open File…"))
                     .child(line("Open Folder", "File: Open Folder…"))
                     .child(line("New File", "File: New File")),
             );
         }
         area.cursor(gpui::CursorStyle::IBeam)
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, w, cx| this.editor_mouse_down(e, w, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, w, cx| this.editor_mouse_down(e, group, w, cx)))
+            // ---- breakpoints: what can be done on this line (ui::debug_tools)
+            // ---- and the menu of the text (ui::context_menu)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                this.enter_group(group);
+                this.editor_right_button(e, cx);
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse.stop()))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.mouse.stop()))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| this.scroll(e, cx)))
-            .child(EditorElement { workbench: cx.entity() })
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| this.scroll(group, e, cx)))
+            .child(EditorElement { workbench: cx.entity(), group })
+            // ---- text drawn over the editor: who changed a line (ui::editor_overlay)
+            .children((group == self.state.groups.focused).then(|| super::editor_overlay::overlay(cx.entity())))
     }
 
     fn status_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let mut right: Vec<gpui::AnyElement> = vec![];
+        // ---- items of extensions (ui::ext_host)
+        right.extend(self.ext_status_items(false, cx));
         // ---- language server state (ui::lsp_view)
         if let Some(s) = self.lsp_status() {
-            right.push(status_item(s).into_any_element());
+            right.push(status_item(s).id("status-lsp").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.server_actions(cx))).into_any_element());
         }
         if let Some(d) = self.state.doc() {
             let m = &d.doc.model;
@@ -609,11 +704,24 @@ impl Workbench {
                 pos.push_str(&format!(" ({selected} selected)"));
             }
             right.push(status_item(pos).into_any_element());
-            right.push(status_item(if m.insert_spaces { format!("Spaces: {}", m.tab_size) } else { format!("Tab Size: {}", m.tab_size) }).into_any_element());
+            right.push(status_item(if m.insert_spaces { format!("Spaces: {}", m.tab_size) } else { format!("Tab Size: {}", m.tab_size) }).id("status-indent").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.change_indent(cx))).into_any_element());
             right.push(status_item(d.doc.encoding_label()).id("status-encoding").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pick_encoding(true, cx))).into_any_element());
-            right.push(status_item(d.doc.eol.to_string()).id("status-eol").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.toggle_eol(cx))).into_any_element());
-            right.push(status_item(d.doc.language.name().to_string()).into_any_element());
+            right.push(status_item(d.doc.eol.to_string()).id("status-eol").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.change_eol(cx))).into_any_element());
+            right.push(status_item(d.doc.mode.name.to_string()).id("status-language").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.change_language(cx))).into_any_element());
+            right.push(status_item(if self.state.look.overtype { "OVR" } else { "INS" }.into()).into_any_element());
         }
+        // ---- modes that change what keys do (ui::view_commands, ui::macros_view)
+        let zoom = self.state.look.zoom;
+        let doc = self.state.doc().map(|d| &d.doc);
+        let modes = [
+            (self.ed.macros.recorder.on, "● REC".to_string()),
+            (self.state.look.block_select, "BLOCK".into()),
+            (self.state.groups.sync.is_some(), "SYNC".into()),
+            (doc.is_some_and(|d| d.tail), "FOLLOW".into()),
+            (doc.is_some_and(|d| d.model.read_only), "Read-only".into()),
+            (zoom != 0, format!("Zoom {zoom:+}")),
+        ];
+        let modes = modes.into_iter().filter(|m| m.0).map(|m| status_item(m.1)).collect::<Vec<_>>();
         let left = match &self.state.status {
             Some((msg, err)) => status_item(msg.clone()).when(*err, |s| s.font_weight(gpui::FontWeight::BOLD)),
             None => status_item(self.state.explorer.root_name().unwrap_or_default()),
@@ -628,7 +736,8 @@ impl Workbench {
             .bg(hex(t.status_bg))
             .text_color(hex(t.status_fg))
             .text_size(px(12.))
-            .child(left)
+            // ---- Git in the background, and items of extensions (ui::git_view, ui::ext_host)
+            .child(div().flex().items_center().gap_3().min_w_0().overflow_hidden().child(left).children(self.git_status_items(cx)).children(self.ext_status_items(true, cx)).children(modes))
             .child(div().flex().items_center().gap_3().children(right))
     }
 
@@ -648,7 +757,7 @@ impl Workbench {
                 .rounded_sm()
                 .when(k == p.selected, |s| s.bg(hex(t.selection)))
                 .hover(|s| s.bg(hex(t.hover)))
-                .child(div().text_color(hex(t.fg)).child(*title))
+                .child(div().text_color(hex(t.fg)).child(title.clone()))
                 .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(keys.clone()))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.state.palette.selected = k;
@@ -689,7 +798,14 @@ impl Workbench {
     }
 }
 
+fn own_commands(keys: &Value, mac: bool) -> Vec<PaletteEntry> {
+    actions::palette_with(keys, mac).into_iter().map(|(title, keys, make)| -> PaletteEntry { (title.into(), keys, std::rc::Rc::new(make)) }).collect()
+}
+
 /// Read a file through the file service: large files are read again with `force`, long text in chunks.
+/// End of the message about a file that is not text.
+pub(super) const BINARY: &str = "is a binary file and is not shown in the text editor";
+
 pub async fn load_document(svc: &Services, path: PathBuf) -> Result<Document, String> {
     load_document_as(svc, path, None).await
 }
@@ -713,7 +829,7 @@ pub async fn load_document_as(svc: &Services, path: PathBuf, encoding: Option<&s
             }
             Document::open(path, &text, encoding, bom, eol)
         }
-        ReadOutcome::Binary => return Err(format!("{} is a binary file and is not shown in the text editor", path.display())),
+        ReadOutcome::Binary => return Err(format!("{} {BINARY}", path.display())),
         ReadOutcome::Large => return Err(format!("{} is too large to open", path.display())),
     };
     doc.lossless = answer["lossless"].as_bool().unwrap_or(true);
@@ -724,11 +840,9 @@ pub async fn load_document_as(svc: &Services, path: PathBuf, encoding: Option<&s
 /// Indentation settings from the shared settings file (the same keys the web UI uses).
 pub fn apply_settings(svc: &Services, doc: &mut Document) {
     let s = tm_files::settings(svc.host());
-    doc.model.tab_size = s["editor.tabSize"].as_u64().filter(|n| (1..=16).contains(n)).unwrap_or(4) as usize;
-    doc.model.insert_spaces = s["editor.insertSpaces"].as_bool().unwrap_or(true);
-    doc.trim_on_save = s["files.trimTrailingWhitespace"] == true;
-    doc.newline_on_save = s["files.insertFinalNewline"] == true;
-    doc.wrap_setting = crate::view::WrapMode::from_settings(&s);
+    // ---- the language, `.editorconfig` and the document classes (crate::file_rules)
+    doc.detect_mode(&super::editing::user_languages(svc).0);
+    doc.apply_rules(&s);
 }
 
 pub(crate) fn button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
@@ -796,6 +910,8 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // ---- editor groups, session, auto save (ui::editing)
+        self.editing_sync(cx);
         // ---- saving, closing and crash recovery (ui::lifecycle)
         self.attach_window(window, cx);
         self.schedule_journals(cx);
@@ -803,23 +919,42 @@ impl Render for Workbench {
         self.sync_documents(cx);
         // ---- Settings, AI, Remote and Extensions (ui::features)
         self.features_sync(window, cx);
+        // ---- compare, merge, Git tools, previews and the results panel (ui::panes)
+        self.panes_sync(window, cx);
         let t = self.state.theme;
         let title = self.title();
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;
         }
-        let mut main = div().flex_1().min_w_0().flex().flex_col().child(self.tab_strip(&t, cx));
+        let mut main = div().flex_1().min_w_0().flex().flex_col();
+        // ---- two editor groups have their own tabs; what stands in the place of both goes with the active one's
+        let split = self.state.is_split() && !self.features.settings.model.open && self.pane_in_front().is_none();
+        if !split {
+            main = main.child(self.tab_strip(self.state.groups.focused, &t, cx));
+        }
         if self.state.find.open {
             main = main.child(self.find_bar(&t, cx));
         }
-        // ---- the Source Control diff view takes the editor's place while it is open (ui::scm_view)
-        // ---- and so does the settings screen (ui::settings_view)
-        main = match (self.settings_screen(&t, cx), self.scm_diff(cx)) {
-            (Some(settings), _) => main.child(settings),
-            (None, Some(diff)) => main.child(diff),
-            (None, None) => main.child(self.editor_area(&t, cx)),
+        // ---- advanced find and replace (ui::find_panel)
+        main = main.children(self.find_panel(&t, cx));
+        // ---- the settings screen takes the editor's place while it is open (ui::settings_view)
+        let front = match self.settings_screen(&t, cx) {
+            Some(settings) => settings.into_any_element(),
+            // ---- and so do comparisons, merges, previews … (ui::panes)
+            None => match self.pane_body(&t) {
+                Some(pane) => pane.into_any_element(),
+                None if split => self.editor_groups(&t, cx).into_any_element(),
+                None => self.editor_area(self.state.groups.focused, &t, cx).into_any_element(),
+            },
         };
+        // ---- the Markdown preview stands beside the text (ui::preview_pane)
+        main = match self.preview_view() {
+            Some(preview) => main.child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(front)).child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(preview))),
+            None => main.child(front),
+        };
+        // ---- results of commands (ui::results_view)
+        main = main.children(self.results_panel(&t, cx));
         // ---- Debug Console panel (ui::debug_view)
         if self.state.debug.console_open {
             main = main.child(self.debug_console(&t, cx));
@@ -835,6 +970,8 @@ impl Render for Workbench {
         }
         body = body.child(main);
         let root = div()
+            // ---- (ui::panes)
+            .font_family(super::panes::ui_font(cx))
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
@@ -845,9 +982,11 @@ impl Render for Workbench {
             .text_color(hex(t.fg))
             .text_size(px(13.))
             .child(InputSink { workbench: cx.entity() })
-            .child(self.title_bar(&t))
+            // ---- files and folders dropped on the window (ui::files)
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_paths(paths, cx)))
+            .child(self.title_bar(&t, cx))
             .child(body)
-            .child(self.status_bar(&t, cx))
+            .children(self.state.look.status_bar.then(|| self.status_bar(&t, cx)))
             .when(self.state.palette.open, |d| d.child(self.palette_overlay(&t, cx)))
             // ---- Go to File (ui::search_view)
             .when(self.state.quick_open.open, |d| d.child(self.quick_open_overlay(&t, cx)))
@@ -859,8 +998,15 @@ impl Render for Workbench {
             // ---- Source Control prompts: credentials, branches (ui::scm_view)
             .when_some(scm_prompt, |d, p| d.child(p))
             // ---- dialogs of Settings, AI, Remote and Extensions (ui::dialog_view)
-            .child(self.features.dialog.clone());
-        actions::register(root, cx)
+            .child(self.features.dialog.clone())
+            // ---- lists to choose from (ui::quick_pick)
+            .child(self.tools.pick.clone())
+            // ---- messages with buttons, the editor's menu, commands of extensions (ui::notices, ui::context_menu)
+            .children(self.notices_view(&t, cx))
+            .children(self.context_menu_view(&t, cx))
+            // ---- the menu bar's open menus (ui::menu_bar)
+            .children(self.open_menus(&t, window, cx));
+        actions::register(super::macros_view::register(super::ext_host::register(root, cx), cx), cx)
     }
 }
 
@@ -890,6 +1036,8 @@ impl gpui::EntityInputHandler for Workbench {
             m.set_selections(vec![Selection::new(r.start, r.end)], 0);
         }
         self.state.type_text(text);
+        // ---- macros (ui::macros_view)
+        self.record_typing(text);
         // ---- completion while typing, not while an input method composes (ui::lsp_view)
         self.completion_after_typing(text, cx);
         cx.notify();

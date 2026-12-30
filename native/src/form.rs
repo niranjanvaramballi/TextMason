@@ -6,6 +6,8 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Text,
+    /// Several lines: Shift+Enter starts a new one.
+    Area,
     /// Drawn as dots; cannot be copied out of the field.
     Secret,
     Check,
@@ -62,6 +64,10 @@ impl Form {
 
     pub fn text(self, id: &'static str, label: impl Into<String>, value: impl Into<String>) -> Self {
         self.field(id, label, Input::Text, value.into(), vec![])
+    }
+
+    pub fn area(self, id: &'static str, label: impl Into<String>, value: impl Into<String>) -> Self {
+        self.field(id, label, Input::Area, value.into(), vec![]).hint("Shift+Enter starts a new line")
     }
 
     /// Always starts empty: a saved secret is never read back into the UI.

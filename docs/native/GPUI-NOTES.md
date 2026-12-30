@@ -93,10 +93,26 @@ This container has 2 cores, no GPU and Rust 1.97. The answer is yes, with one lo
   - `workspace.rs`: explorer tree, tabs, fuzzy filter for the palette.
   - `state.rs`: focus routing, palette, find bar, scrolling.
   - `theme.rs`: dark and light themes as Rust constants, with a contrast test.
+  - `text/`, `editor/commands.rs`: the Text and Edit menu transforms, hashes and conversions, JavaScript-style replacement.
+  - `languages.rs`, `udl.rs`, `file_rules.rs`, `outline.rs`, `spell_words.rs`: language modes, user-defined languages,
+    `.editorconfig` and document classes, symbols by pattern, words worth a spell check.
+  - `groups.rs`, `look.rs`: one or two editor groups over shared documents; view settings, zoom, overtype, block select.
+    `OpenDoc` holds the view of the group with the keyboard; the other group's view waits in `Document::parked`.
+  - `macros.rs`, `tooling.rs`, `menu.rs`, `keymap.rs`: macro steps, user tool command lines, the menu tree with the command
+    ids, and the user's own shortcuts.
 - GPUI layer in `ui/`:
   - `workbench.rs`: layout, mouse, async open and save, text input and IME through `EntityInputHandler`.
   - `editor_element.rs`: a custom `Element` that shapes and paints only the visible lines.
-  - `actions.rs`: one table of commands with palette titles and per-platform key bindings.
+  - `actions.rs`: one table of commands with palette titles and per-platform key bindings. A title's part after ": " is the
+    label in `menu.rs`, which is how ids, menus, macros and shortcuts find a command.
+  - `editing.rs` holds the state of the File, Edit, Search, View, Text, Language, Tools and Help commands; they are in
+    `files`, `text_commands`, `find_panel`, `navigate`, `view_commands`, `large_view`, `macros_view`, `user_tools`, `clips`,
+    `side_views`, `spell_view`, `stores`, `menu_bar` and `help`.
+  - `panes.rs`: tabs that are not documents (`diff_pane`, `changes_pane`, `merge_pane`, `graph_pane`, `rebase_pane`,
+    `hex_pane`, `large_view`) and `Tools`, the state of these features. `flow.rs` writes a command with questions as
+    straight-line async code; `quick_pick`, `results_view`, `notices` and `context_menu` are what such commands show.
+  - `ext_host.rs`: the extension host's requests, and what extensions add (`ext_points.rs` reads the manifests' part,
+    `monarch.rs` runs their grammars). `preview_pane.rs` draws `markdown.rs` blocks beside the editor.
   - `assets.rs`: SVG icons embedded in the binary.
 
 ## Build and run

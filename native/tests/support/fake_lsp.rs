@@ -82,12 +82,17 @@ fn main() {
         let reply = |r: Value| send(json!({ "id": m["id"], "result": r }));
         let _ = match method.as_str() {
             "textDocument/didChange" => writeln!(log, "change {}", p["textDocument"]["version"]),
+            // the answer to a question of ours
+            "" => writeln!(log, "answer {}", m["result"]),
             _ => writeln!(log, "{method}"),
         };
         match method.as_str() {
             "initialize" => reply(json!({ "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 2, "save": true }, "hoverProvider": true, "definitionProvider": true,
                 "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
+                "renameProvider": { "prepareProvider": true }, "referencesProvider": true, "implementationProvider": true, "documentSymbolProvider": true, "workspaceSymbolProvider": true,
+                "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "codeActionProvider": { "resolveProvider": true },
+                "signatureHelpProvider": { "triggerCharacters": ["(", ","] }, "executeCommandProvider": { "commands": ["fake.edit"] },
             } })),
             "textDocument/didOpen" => {
                 let t = p["textDocument"]["text"].as_str().unwrap_or("").to_string();
@@ -134,6 +139,75 @@ fn main() {
                     it["additionalTextEdits"] = json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } }, "newText": "use prelude\n" }]);
                 }
                 reply(it)
+            }
+            "textDocument/prepareRename" => {
+                let w = word(&text, at);
+                reply(if w == "let" { Value::Null } else { json!({ "range": range(&text, at, at), "placeholder": w }) })
+            }
+            // renames the word in both files of the test; `outside` also touches a file next to the workspace
+            "textDocument/rename" => {
+                let (w, new) = (word(&text, at), p["newName"].as_str().unwrap_or("").to_string());
+                let mine: Vec<Value> = text.match_indices(&w).map(|(i, m)| json!({ "range": range(&text, i, i + m.len()), "newText": new })).collect();
+                let first = json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 5 } }, "newText": new }]);
+                let mut changes = json!({ uri.clone(): mine, uri.replace("main.fake", "other.fake"): first });
+                if w == "outside" {
+                    changes[uri.replace("ws/main.fake", "beside.fake")] = first;
+                }
+                reply(json!({ "changes": changes }))
+            }
+            "textDocument/references" => {
+                let w = word(&text, at);
+                let mut l: Vec<Value> = text.match_indices(&w).map(|(i, m)| json!({ "uri": uri, "range": range(&text, i, i + m.len()) })).collect();
+                l.push(json!({ "uri": uri.replace("main.fake", "other.fake"), "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 13 } } }));
+                reply(json!(l))
+            }
+            "textDocument/implementation" => reply(json!([{ "uri": uri, "range": range(&text, 0, 0) }, { "uri": uri.replace("main.fake", "other.fake"), "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } } }])),
+            "textDocument/documentSymbol" => {
+                reply(json!(text.match_indices("let ").map(|(i, _)| json!({ "name": word(&text, i + 4), "kind": 13, "range": range(&text, i, i + 4), "selectionRange": range(&text, i + 4, i + 5) })).collect::<Vec<_>>()))
+            }
+            "workspace/symbol" => {
+                let main = docs.keys().next().cloned().unwrap_or_default();
+                let all = [("alpha", main.clone(), 0), ("elsewhere", main.replace("main.fake", "other.fake"), 1)];
+                let q = p["query"].as_str().unwrap_or("");
+                reply(json!(all.iter().filter(|(n, ..)| n.contains(q)).map(|(n, u, l)| json!({ "name": n, "kind": 12, "location": { "uri": u, "range": { "start": { "line": l, "character": 4 }, "end": { "line": l, "character": 5 } } } })).collect::<Vec<_>>()))
+            }
+            // formatting: two spaces become one
+            "textDocument/formatting" => reply(json!(text.match_indices("  ").map(|(i, _)| json!({ "range": range(&text, i, i + 2), "newText": " " })).collect::<Vec<_>>())),
+            "textDocument/rangeFormatting" => {
+                let (a, b) = (offset(&text, &p["range"]["start"]), offset(&text, &p["range"]["end"]));
+                reply(json!(text[a..b].match_indices("  ").map(|(i, _)| json!({ "range": range(&text, a + i, a + i + 2), "newText": " " })).collect::<Vec<_>>()))
+            }
+            "textDocument/codeAction" => {
+                let _ = writeln!(log, "diagnostics {}", p["context"]["diagnostics"].as_array().map_or(0, Vec::len));
+                reply(json!([
+                    { "title": "Run a command", "command": "fake.edit", "arguments": [uri] },
+                    { "title": "Write outside", "command": "fake.edit", "arguments": [uri.replace("ws/main.fake", "beside.fake")] },
+                    { "title": "Make it good", "kind": "quickfix", "isPreferred": true, "data": uri },
+                    { "title": "Never", "disabled": { "reason": "no" } },
+                ]))
+            }
+            "codeAction/resolve" => {
+                let mut a = p.clone();
+                let uri = a["data"].as_str().unwrap_or("").to_string();
+                let t = docs.get(&uri).cloned().unwrap_or_default();
+                let edits: Vec<Value> = t.match_indices("bad").map(|(i, _)| json!({ "range": range(&t, i, i + 3), "newText": "good" })).collect();
+                a["edit"] = json!({ "documentChanges": [{ "textDocument": { "uri": uri, "version": null }, "edits": edits }] });
+                reply(a)
+            }
+            "workspace/executeCommand" => {
+                let top = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } });
+                send(json!({ "id": 900, "method": "workspace/applyEdit", "params": { "edit": { "changes": { p["arguments"][0].as_str().unwrap_or(""): [{ "range": top, "newText": "from the server\n" }] } } } }));
+                reply(Value::Null)
+            }
+            "textDocument/signatureHelp" => {
+                let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+                match line.rfind('(') {
+                    Some(i) if !line[i..].contains(')') => reply(json!({ "activeSignature": 0, "activeParameter": line[i..].matches(',').count(), "signatures": [
+                        { "label": "call(first, second)", "documentation": { "kind": "markdown", "value": "Calls **it**" }, "parameters": [{ "label": "first" }, { "label": "second" }] },
+                        { "label": "call()" },
+                    ] })),
+                    _ => reply(Value::Null),
+                }
             }
             "shutdown" => reply(Value::Null),
             "exit" => return,

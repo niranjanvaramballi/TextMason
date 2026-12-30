@@ -115,7 +115,12 @@ pub struct State {
     pub prompt: Option<crate::prompt::PromptState>,
     // ---- files whose breakpoints moved with the text and are not saved yet (crate::view)
     pub moved_breakpoints: std::collections::BTreeSet<String>,
-    command_titles: Vec<&'static str>,
+    /// ---- goes up whenever a document is brought to the front (ui::panes)
+    pub shown: u64,
+    // ---- editor groups (crate::groups), and modes of the editor (crate::look)
+    pub groups: crate::groups::Groups,
+    pub look: crate::look::Look,
+    command_titles: Vec<String>,
     untitled: usize,
     next_id: u64,
 }
@@ -141,7 +146,10 @@ impl State {
             debug: crate::debug::DebugState { breakpoints: crate::debug::Breakpoints { windows: cfg!(windows), ..Default::default() }, ..Default::default() },
             prompt: None,
             moved_breakpoints: Default::default(),
-            command_titles,
+            shown: 0,
+            groups: Default::default(),
+            look: Default::default(),
+            command_titles: command_titles.into_iter().map(String::from).collect(),
             untitled: 0,
             next_id: 0,
         }
@@ -159,15 +167,27 @@ impl State {
         self.add(Document::untitled(self.untitled));
     }
 
+    /// Give the active document its title of the last session back ("Untitled-3", or a name of its own).
+    pub(crate) fn rename_untitled(&mut self, title: &str) {
+        let number = title.strip_prefix("Untitled-").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..100_000).contains(n));
+        let taken = self.docs.iter().any(|d| d.doc.path.is_none() && d.doc.title() == title);
+        if let Some(n) = number.filter(|_| !taken) {
+            self.untitled = self.untitled.max(n);
+            self.doc_mut().into_iter().for_each(|d| d.doc.untitled = n);
+        } else if number.is_none() && !title.is_empty() {
+            self.doc_mut().into_iter().for_each(|d| d.doc.name = Some(title.into()));
+        }
+    }
+
     /// Show a document, reusing the tab when that file is already open.
     pub fn add(&mut self, doc: Document) {
-        if let Some(i) = doc.path.as_ref().and_then(|p| self.docs.iter().position(|d| d.doc.path.as_ref() == Some(p))) {
-            self.active = Some(i);
-        } else {
+        let at = doc.path.as_ref().and_then(|p| self.docs.iter().position(|d| d.doc.path.as_ref() == Some(p))).unwrap_or_else(|| {
             self.next_id += 1;
             self.docs.push(OpenDoc { id: self.next_id, doc, scroll_top: 0.0, scroll_left: 0.0 });
-            self.active = Some(self.docs.len() - 1);
-        }
+            self.docs.len() - 1
+        });
+        self.bring_to_front(at);
+        self.shown += 1;
         self.focus = Focus::Editor;
         self.refresh_matches();
     }
@@ -182,16 +202,16 @@ impl State {
 
     pub fn activate(&mut self, i: usize) {
         if i < self.docs.len() {
-            self.active = Some(i);
+            self.bring_to_front(i);
+            self.shown += 1;
             self.focus = Focus::Editor;
             self.refresh_matches();
         }
     }
 
     pub fn cycle_tab(&mut self, forward: bool) {
-        let n = self.docs.len();
-        if let Some(a) = self.active.filter(|_| n > 0) {
-            self.activate(if forward { (a + 1) % n } else { (a + n - 1) % n });
+        if let Some(i) = self.neighbour_tab(forward) {
+            self.activate(i);
         }
     }
 
@@ -200,9 +220,20 @@ impl State {
         if i >= self.docs.len() {
             return;
         }
-        let active = self.active.unwrap_or(0);
-        self.active = workspace::active_after_close(self.docs.len(), active, i);
-        self.docs.remove(i);
+        self.settle_groups();
+        let front = self.doc().map(|d| d.id);
+        let closed = self.docs.remove(i).id;
+        // the neighbour in the same group comes to the front
+        self.active = None;
+        self.active = if front == Some(closed) {
+            let g = &self.groups.list[self.groups.focused];
+            let at = g.tabs.iter().position(|t| *t == closed).unwrap_or(0);
+            let next = g.tabs.get(at + 1).or_else(|| at.checked_sub(1).and_then(|p| g.tabs.get(p))).copied();
+            next.and_then(|id| self.index_of(id))
+        } else {
+            front.and_then(|id| self.index_of(id))
+        };
+        self.settle_groups();
         self.refresh_matches();
     }
 
@@ -215,8 +246,9 @@ impl State {
     pub fn type_text(&mut self, s: &str) {
         match self.focus {
             Focus::Editor => {
+                let over = self.look.overtype;
                 if let Some(d) = self.doc_mut() {
-                    d.doc.model.type_text(s);
+                    if over { d.doc.model.type_over(s) } else { d.doc.model.type_text(s) }
                     d.doc.sync_syntax();
                 }
                 self.after_doc_edit();
@@ -282,6 +314,10 @@ impl State {
     }
 
     fn edit_doc(&mut self, cmd: EditCmd) {
+        // ---- block select mode, and the tab stops of a snippet (crate::look)
+        if self.edit_box(cmd) || self.edit_stops(cmd) {
+            return;
+        }
         if cmd == EditCmd::Escape {
             let multi = self.doc().is_some_and(|d| d.doc.model.selections().len() > 1);
             if multi {
@@ -297,7 +333,8 @@ impl State {
         }
         let page = self.viewport_lines.saturating_sub(1).max(1);
         let Some(d) = self.doc_mut() else { return };
-        let (comment, syntax) = (d.doc.comment_style(), d.doc.syntax.as_ref());
+        let comment = d.doc.comment_style();
+        let partner = if cmd == EditCmd::GoToBracket { d.doc.model.matching_bracket(d.doc.model.primary().head, |b| d.doc.is_literal(b)) } else { None };
         let (m, view) = (&mut d.doc.model, &d.doc.view);
         match cmd {
             EditCmd::MoveLines(down) => m.move_lines(down),
@@ -307,7 +344,7 @@ impl State {
                 None => return self.set_status("This kind of file has no comments", false),
             },
             EditCmd::GoToBracket => {
-                if let Some((_, partner)) = m.matching_bracket(m.primary().head, |b| syntax.is_some_and(|s| s.is_literal(b))) {
+                if let Some((_, partner)) = partner {
                     m.set_caret(partner);
                 }
             }
@@ -424,7 +461,7 @@ impl State {
         match self.focus {
             Focus::Palette => {
                 let q = self.palette.query.text();
-                self.palette.items = workspace::filter(&self.command_titles, &q);
+                self.palette.items = workspace::filter(&self.command_titles.iter().map(String::as_str).collect::<Vec<_>>(), &q);
                 self.palette.selected = 0;
             }
             Focus::Find => {
@@ -445,7 +482,15 @@ impl State {
         self.after_doc_edit();
     }
 
+    /// Run `f` on the active document as an editing command: highlighting, matches and the caret follow.
+    pub fn change_doc<R>(&mut self, f: impl FnOnce(&mut Document) -> R) -> Option<R> {
+        let r = f(&mut self.doc_mut()?.doc);
+        self.document_edited();
+        Some(r)
+    }
+
     fn after_doc_edit(&mut self) {
+        self.look.end_box();
         self.sync_breakpoints();
         if self.find.open {
             self.refresh_matches();
@@ -468,8 +513,15 @@ impl State {
         self.focus = Focus::Editor;
     }
 
-    pub fn command_title(&self, i: usize) -> &'static str {
-        self.command_titles.get(i).copied().unwrap_or("")
+    pub fn command_title(&self, i: usize) -> &str {
+        self.command_titles.get(i).map_or("", String::as_str)
+    }
+
+    /// ---- the commands of extensions come and go (ui::ext_host)
+    pub fn set_command_titles(&mut self, titles: Vec<String>) {
+        self.command_titles = titles;
+        self.palette.items.clear();
+        self.palette.selected = 0;
     }
 
     // ---- find / replace
@@ -621,6 +673,10 @@ pub enum SideView {
     Ai,
     Remote,
     Extensions,
+    // ---- Outline, Clip Library, Macros & Tools (ui::side_views)
+    Outline,
+    Clips,
+    Macros,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

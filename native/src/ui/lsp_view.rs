@@ -8,7 +8,9 @@ use super::workbench::Workbench;
 use crate::debug::same_path;
 use crate::document::Severity;
 use crate::editor::{Motion, TextChange};
-use crate::lsp::{hover_text, language_id, parse_diagnostics, parse_edits, parse_locations, Completion};
+use crate::lsp::{language_id, parse_diagnostics, parse_edits, parse_locations, Completion};
+use crate::lsp_actions::markdown_blocks;
+use crate::markdown::Block;
 use crate::state::{EditCmd, Focus};
 use crate::theme::Theme;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
@@ -50,6 +52,8 @@ pub struct Hover {
     /// Characters the text is about; the box closes when the pointer leaves them.
     pub range: Range<usize>,
     pub text: String,
+    pub problems: String,
+    pub docs: Vec<Block>,
 }
 
 #[derive(Default)]
@@ -64,8 +68,12 @@ pub struct LspUi {
     pub hover: Option<Hover>,
     hover_at: Option<usize>,
     hover_task: Option<Task<()>>,
+    /// The debugger's answer for the hovered expression (ui::debug_tools).
+    pub(super) hover_value: Option<Task<()>>,
     /// `lsp.enabled`, read when a document opens.
     enabled: Option<bool>,
+    /// Signature help, problems of all files, the log (ui::lsp_actions).
+    pub actions: super::lsp_actions::LspActions,
 }
 
 impl LspUi {
@@ -206,18 +214,23 @@ impl Workbench {
         }
     }
 
+    /// The latest state of the server that has a document, ready or not.
+    pub(super) fn server_of(&self, id: u64) -> Option<&Value> {
+        self.lsp.servers.get(self.lsp.tracked.get(&id)?.server.as_ref()?)
+    }
+
     /// The server's state for a document, once it is ready to answer.
-    fn ready_server(&self, id: u64) -> Option<&Value> {
+    pub(super) fn ready_server(&self, id: u64) -> Option<&Value> {
         let key = self.lsp.tracked.get(&id)?.server.as_ref()?;
         self.lsp.servers.get(key).filter(|s| s["state"] == "ready")
     }
 
-    fn can(&self, id: u64, capability: &str) -> bool {
+    pub(super) fn can(&self, id: u64, capability: &str) -> bool {
         self.ready_server(id).is_some_and(|s| !matches!(s["capabilities"][capability], Value::Null | Value::Bool(false)))
     }
 
     /// Ask the server about the current text. `None` when no server has the document.
-    fn lsp_request(&mut self, id: u64, method: &'static str, params: Value, cx: &mut Context<Self>) -> Option<oneshot::Receiver<Res>> {
+    pub(super) fn lsp_request(&mut self, id: u64, method: &'static str, params: Value, cx: &mut Context<Self>) -> Option<oneshot::Receiver<Res>> {
         // changes made since the last frame go first
         self.sync_documents(cx);
         let t = self.lsp.tracked.get(&id).filter(|t| t.server.is_some())?;
@@ -233,6 +246,7 @@ impl Workbench {
         match e["type"].as_str() {
             Some("diagnostics") => {
                 let path = e["path"].as_str().unwrap_or_default();
+                self.lsp.actions.set_problems(path, &key, &e["diagnostics"]);
                 for d in &mut self.state.docs {
                     if d.doc.path.as_ref().is_some_and(|p| same_path(&p.to_string_lossy(), path, cfg!(windows))) {
                         d.doc.diagnostics = parse_diagnostics(&e["diagnostics"], &d.doc.model);
@@ -242,6 +256,7 @@ impl Workbench {
             Some("state") => {
                 if e["state"] == "stopped" {
                     self.lsp.servers.remove(&key);
+                    self.lsp.actions.forget_server(&key);
                 } else {
                     // a server that fails to start shows in its own place in the status bar, not over other messages
                     self.lsp.servers.insert(key.clone(), e.clone());
@@ -264,16 +279,11 @@ impl Workbench {
                 }
             }
             Some("request") => {
-                // answered at once, so the server does not wait for a time-out
-                let answer = if e["method"] == "workspace/applyEdit" {
-                    json!({ "applied": false, "failureReason": "This editor does not apply workspace edits yet" })
-                } else {
-                    if let Some(m) = e["params"]["message"].as_str() {
-                        self.state.set_status(m, false);
-                    }
-                    Value::Null
-                };
-                drop(self.services.call("lsp:respond", vec![e["id"].clone(), answer]));
+                self.lsp_server_request(e, cx);
+            }
+            Some("log") => {
+                let lines: Vec<String> = e["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+                self.lsp_log(&lines);
             }
             _ => {}
         }
@@ -310,7 +320,7 @@ impl Workbench {
         self.lsp.completion_seq += 1;
         let seq = self.lsp.completion_seq;
         let Some((id, pos, caret)) = self.state.doc().map(|d| (d.id, d.doc.model.utf16_pos(d.doc.model.primary().head), d.doc.model.primary().head)) else { return };
-        if self.state.focus != Focus::Editor || !self.can(id, "completionProvider") {
+        if self.state.focus != Focus::Editor {
             return;
         }
         let context = match trigger {
@@ -318,12 +328,30 @@ impl Workbench {
             None => json!({ "triggerKind": 1 }),
         };
         let params = json!({ "position": { "line": pos.0, "character": pos.1 }, "context": context });
-        let Some(answer) = self.lsp_request(id, "textDocument/completion", params, cx) else { return };
+        let server = if self.can(id, "completionProvider") { self.lsp_request(id, "textDocument/completion", params, cx) } else { None };
+        // ---- extensions and snippets add to the list (ui::ext_host)
+        let theirs = self.ext_completions(cx);
+        let mut more = if trigger.is_none() { self.snippet_items() } else { vec![] };
+        // ---- words of the open documents (ui::completions)
+        if server.is_none() && trigger.is_none() {
+            more.extend(self.word_items());
+        }
+        if server.is_none() && theirs.is_empty() && more.is_empty() {
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(list)) = answer.await else { return };
+            let list = match server {
+                Some(answer) => answer.await.ok().and_then(Res::ok).unwrap_or(Value::Null),
+                None => Value::Null,
+            };
+            for answer in theirs {
+                if let Ok(Ok(v)) = answer.await {
+                    more.extend(super::ext_host::completion_items(&v));
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 let current = this.state.doc().filter(|d| d.id == id && this.lsp.completion_seq == seq && this.state.focus == Focus::Editor);
-                this.lsp.completion = current.and_then(|d| Completion::new(id, &list, &d.doc.model, caret));
+                this.lsp.completion = current.and_then(|d| Completion::with(id, &list, &json!(more), &d.doc.model, caret));
                 cx.notify();
             });
         })
@@ -339,6 +367,7 @@ impl Workbench {
     /// Text was typed into the document: open, narrow or close the list.
     pub(super) fn completion_after_typing(&mut self, typed: &str, cx: &mut Context<Self>) {
         self.lsp.hover = None;
+        self.signature_follow(Some(typed), cx);
         let mut chars = typed.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else { return self.close_completion() };
         let Some(id) = self.state.doc().map(|d| d.id).filter(|_| self.state.focus == Focus::Editor) else { return };
@@ -350,7 +379,7 @@ impl Workbench {
             return;
         }
         self.close_completion();
-        let trigger = self.ready_server(id).and_then(|s| s["capabilities"]["completionProvider"]["triggerCharacters"].as_array()).is_some_and(|t| t.iter().any(|x| x.as_str() == Some(typed)));
+        let trigger = self.ready_server(id).and_then(|s| s["capabilities"]["completionProvider"]["triggerCharacters"].as_array()).is_some_and(|t| t.iter().any(|x| x.as_str() == Some(typed))) || self.ext_triggers(typed);
         if trigger {
             self.show_completion(Some(c), cx);
         }
@@ -368,7 +397,15 @@ impl Workbench {
     /// Keys that belong to the open list. True when the key is used up.
     pub(super) fn completion_key(&mut self, cmd: EditCmd, cx: &mut Context<Self>) -> bool {
         self.lsp.hover = None;
+        // ---- the menu of the right mouse button (ui::context_menu)
+        if self.menu_key(cmd, cx) {
+            return true;
+        }
         let here = self.state.focus == Focus::Editor;
+        if here && self.lsp.completion.is_none() && self.signature_key(cmd) {
+            cx.notify();
+            return true;
+        }
         let Some(c) = self.lsp.completion.as_mut().filter(|_| here) else { return false };
         match cmd {
             EditCmd::Move(Motion::Up, false) => c.step(-1),
@@ -381,7 +418,8 @@ impl Workbench {
         true
     }
 
-    pub(super) fn completion_after_key(&mut self, cmd: EditCmd) {
+    pub(super) fn completion_after_key(&mut self, cmd: EditCmd, cx: &mut Context<Self>) {
+        self.signature_follow(None, cx);
         match cmd {
             _ if self.lsp.completion.is_none() => {}
             EditCmd::Backspace => {
@@ -402,9 +440,13 @@ impl Workbench {
         let line = d.doc.model.line_col(d.doc.model.primary().head).0;
         let above = parse_edits(&additional, &d.doc.model).into_iter().filter(|(r, _)| d.doc.model.line_col(r.end).0 < line).collect();
         d.doc.model.apply_edits(above);
+        let at = d.doc.model.primary().head - ins.before;
         d.doc.model.complete(ins.before, ins.after, &ins.text, ins.select);
+        // ---- Tab goes on to the next stop of a snippet (crate::look)
+        d.doc.sync_syntax();
+        d.doc.stops = (ins.stops.len() > 1).then(|| (ins.stops.iter().map(|r| r.start + at..r.end + at).collect(), 0));
         self.state.document_edited();
-        if additional.is_empty() && self.ready_server(id).is_some_and(|s| s["capabilities"]["completionProvider"]["resolveProvider"] == true) {
+        if additional.is_empty() && item.raw["textmason"] != true && self.ready_server(id).is_some_and(|s| s["capabilities"]["completionProvider"]["resolveProvider"] == true) {
             self.resolve_completion(id, item.raw, line, cx);
         }
         cx.notify();
@@ -482,27 +524,67 @@ impl Workbench {
         let word = m.word_at(pos);
         let hit: Vec<_> = d.doc.diagnostics.iter().filter(|x| x.range.contains(&pos) || x.range.start == pos).collect();
         let range = hit.iter().fold(if word.is_empty() { pos..pos + 1 } else { word }, |r, x| r.start.min(x.range.start)..r.end.max(x.range.end));
+        // ---- who changed this line, while blame is shown (ui::git_view)
+        let blamed = self.blame_of(id).and_then(|b| b.lines.get(m.line_col(pos).0)).map(|l| crate::markdown::parse(&l.1)).unwrap_or_default();
         let problems: Vec<String> = hit.iter().rev().map(|x| if x.source.is_empty() { x.message.clone() } else { format!("{} ({})", x.message, x.source) }).collect();
         let text = problems.join("\n");
         let (line, character) = m.utf16_pos(pos);
-        self.lsp.hover = (!text.is_empty()).then(|| Hover { range: range.clone(), text: text.clone() });
+        let notes = crate::markdown::plain(&blamed);
+        let known = [&text, &notes].into_iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join("\n\n");
+        self.lsp.hover = (!known.is_empty()).then(|| Hover { range: range.clone(), text: known.clone(), problems: text.clone(), docs: blamed.clone() });
         cx.notify();
+        // ---- while paused, the value comes first (ui::debug_tools)
+        self.lsp.hover_value = None;
+        if self.debug_hover(pos, cx) {
+            return;
+        }
+        let theirs = self.ext_hovers(pos, cx);
+        if !theirs.is_empty() {
+            self.hover_more(id, range.clone(), theirs, cx);
+        }
         if !self.can(id, "hoverProvider") {
             return;
         }
         let Some(answer) = self.lsp_request(id, "textDocument/hover", json!({ "position": { "line": line, "character": character } }), cx) else { return };
         self.lsp.hover_task = Some(cx.spawn(async move |this, cx| {
             let Ok(Ok(v)) = answer.await else { return };
-            let more = hover_text(&v["contents"]);
-            if more.is_empty() {
+            let mut docs = markdown_blocks(&v["contents"]);
+            if docs.is_empty() {
                 return;
             }
+            docs.extend(blamed);
+            let more = crate::markdown::plain(&docs);
             let _ = this.update(cx, |this, cx| {
                 if this.state.doc().is_some_and(|d| d.id == id) {
-                    let text = if text.is_empty() { more } else { format!("{text}\n\n{more}") };
-                    this.lsp.hover = Some(Hover { range, text });
+                    let all = if text.is_empty() { more } else { format!("{text}\n\n{more}") };
+                    this.lsp.hover = Some(Hover { range, text: all, problems: text, docs });
                     cx.notify();
                 }
+            });
+        }));
+    }
+
+    /// What extensions know about the text under the pointer goes below the rest.
+    fn hover_more(&mut self, id: u64, range: Range<usize>, answers: Vec<oneshot::Receiver<Res>>, cx: &mut Context<Self>) {
+        self.lsp.hover_value = Some(cx.spawn(async move |this, cx| {
+            let mut docs = vec![];
+            for a in answers {
+                if let Ok(Ok(v)) = a.await {
+                    docs.extend(super::ext_host::hover_blocks(&v));
+                }
+            }
+            if docs.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |w, cx| {
+                if w.state.doc().is_none_or(|d| d.id != id) {
+                    return;
+                }
+                let more = crate::markdown::plain(&docs);
+                let h = w.lsp.hover.get_or_insert(Hover { range, text: String::new(), problems: String::new(), docs: vec![] });
+                h.text = if h.text.is_empty() { more } else { format!("{}\n\n{more}", h.text) };
+                h.docs.extend(docs);
+                cx.notify();
             });
         }));
     }
@@ -534,7 +616,7 @@ impl Workbench {
     }
 
     /// The spelling an open document uses for a path (on Windows a server may answer `c:\` for `C:\`).
-    fn open_path_like(&self, path: PathBuf) -> PathBuf {
+    pub(super) fn open_path_like(&self, path: PathBuf) -> PathBuf {
         let p = path.to_string_lossy();
         let open = self.state.docs.iter().filter_map(|d| d.doc.path.as_ref()).find(|o| same_path(&o.to_string_lossy(), &p, cfg!(windows))).cloned();
         open.unwrap_or(path)
@@ -543,7 +625,14 @@ impl Workbench {
     // ---- drawing
 
     pub(super) fn lsp_popups(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.completion_popup(t, cx).into_iter().chain(self.hover_popup(t)).collect()
+        self.completion_popup(t, cx).into_iter().chain(self.hover_popup(t)).chain(self.signature_popup(t)).collect()
+    }
+
+    fn signature_popup(&self, t: &Theme) -> Option<AnyElement> {
+        let (pos, body) = self.signature_box(t).filter(|_| self.lsp.completion.is_none() && self.lsp.hover.is_none())?;
+        // above the line, so the text being typed stays visible
+        let at = self.place_of(pos)?;
+        Some(deferred(anchored().anchor(Anchor::BottomLeft).position(at).child(popup(t).child(body))).with_priority(1).into_any_element())
     }
 
     /// Below a text position, or `None` when it is scrolled out of view.
@@ -587,13 +676,12 @@ impl Workbench {
     }
 
     fn hover_popup(&self, t: &Theme) -> Option<AnyElement> {
-        const MAX_LINES: usize = 24;
         let h = self.lsp.hover.as_ref().filter(|_| self.lsp.completion.is_none())?;
         let at = self.place_of(h.range.start)?;
         let worst = self.state.doc()?.doc.diagnostics.iter().filter(|d| d.range.start < h.range.end && h.range.start <= d.range.end).map(|d| d.severity).min();
-        let lines: Vec<&str> = h.text.lines().collect();
-        let rows = lines.iter().take(MAX_LINES).map(|l| div().min_h(px(16.)).child(l.to_string()));
-        let panel = popup(t).max_w(px(640.)).px_3().py_2().text_size(px(12.)).children(rows).when(lines.len() > MAX_LINES, |s| s.child(div().text_color(hex(t.muted)).child("…"))).when_some(worst, |s, w| s.border_color(hex(severity_color(w, t))));
+        let problems = h.problems.lines().map(|l| div().min_h(px(16.)).child(l.to_string()));
+        let body = div().id("hover-text").max_h(px(320.)).overflow_y_scroll().flex().flex_col().gap_2().children(problems).children(super::lsp_actions::docs_view(&h.docs, t));
+        let panel = popup(t).max_w(px(640.)).px_3().py_2().text_size(px(12.)).child(body).when_some(worst, |s, w| s.border_color(hex(severity_color(w, t))));
         Some(below(at, self.layout.as_ref()?.line_height, panel))
     }
 }

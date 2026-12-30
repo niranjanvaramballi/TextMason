@@ -4,6 +4,7 @@ use super::workbench::{apply_settings, load_document_as, Workbench};
 use crate::document::{disk_sig, parse_write, DiskSig, Document, SaveAnswer, WriteChoice, ENCODINGS};
 use crate::hot_exit::{journal_of, HotExit, Recovered};
 use crate::prompt::{PromptKind, PromptState};
+use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, AppContext, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -44,8 +45,17 @@ impl Workbench {
         self.attach_explorer(window, cx);
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| this.update(cx, |w, cx| w.may_close(window, cx)).unwrap_or(true));
+        // ---- the window's own settings (ui::view_commands)
+        if self.ed.settings["window.alwaysOnTop"] == true {
+            self.ed.on_top = super::on_top::set(window, true).is_ok();
+        }
+        self.set_system_menus(cx);
         // the system can end the app without asking (log-out, shutdown): keep the unsaved text for the next start
-        cx.on_app_quit(|this, cx| this.write_journals(cx)).detach();
+        cx.on_app_quit(|this, cx| {
+            this.save_session_now();
+            this.write_journals(cx)
+        })
+        .detach();
     }
 
     /// Run something that needs the window from a handler that was not given it, right after that handler.
@@ -63,7 +73,23 @@ impl Workbench {
         if self.lifecycle.asking_to_close {
             return false;
         }
+        // ---- merges and hex views with unsaved changes (ui::panes)
+        if self.panes_hold_window(cx) {
+            return false;
+        }
+        if self.keeps_unsaved() {
+            // ---- the unsaved text comes back with the session (ui::files)
+            match self.write_journals_now() {
+                Ok(()) => {
+                    self.save_session_now();
+                    self.lifecycle.hot_exit.keep();
+                    return true;
+                }
+                Err(e) => self.state.set_status(format!("Unsaved text could not be kept: {e}"), true),
+            }
+        }
         if self.dirty_docs().is_empty() {
+            self.save_session_now();
             self.lifecycle.hot_exit.finish();
             return true;
         }
@@ -73,6 +99,7 @@ impl Workbench {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.lifecycle.asking_to_close = false;
                 if close {
+                    this.save_session_now();
                     this.lifecycle.hot_exit.finish();
                     window.remove_window();
                 }
@@ -89,37 +116,59 @@ impl Workbench {
         }
     }
 
-    fn dirty_docs(&self) -> Vec<u64> {
+    pub(super) fn dirty_docs(&self) -> Vec<u64> {
         self.state.docs.iter().filter(|d| d.doc.is_dirty()).map(|d| d.id).collect()
     }
 
     pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // ---- a comparison, merge or preview in front (ui::panes)
+        if let Some(id) = self.pane_in_front().map(|p| p.id) {
+            return self.close_pane(id, cx);
+        }
         if let Some(i) = self.state.active {
             self.close_tab(i, window, cx);
         }
     }
 
-    pub fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.state.docs.get(i) else { return };
-        let id = d.id;
-        if !d.doc.is_dirty() {
-            self.drop_doc(id, cx);
-            return;
+    pub fn close_tab(&mut self, i: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.state.docs.get(i).map(|d| d.id) else { return };
+        // ---- a document in both editor groups only loses this tab (crate::groups)
+        if self.state.remove_tab(id) {
+            return cx.notify();
         }
-        let msg = format!("Do you want to save the changes you made to {}?", d.doc.title());
-        let answer = window.prompt(PromptLevel::Warning, &msg, Some(&detail_text("Your changes will be lost if you don't save them.")), &["Save", "Don't Save", "Cancel"], cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let close = match answer.await {
-                // typed on while the save ran: the tab stays open with the newer text
-                Ok(0) => save_flow(&this, id, false, cx).await && !is_dirty(&this, id, cx),
-                Ok(1) => true,
-                _ => false,
-            };
-            if close {
-                let _ = this.update(cx, |this, cx| this.drop_doc(id, cx));
-            }
-        })
-        .detach();
+        drop(self.close_doc(id, cx));
+    }
+
+    /// Close a document, asking about unsaved changes. The answer is true once it is closed.
+    pub(super) fn close_doc(&mut self, id: u64, cx: &mut Context<Self>) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        let Some(i) = self.state.index_of(id) else {
+            let _ = tx.send(true);
+            return rx;
+        };
+        if !self.state.docs[i].doc.is_dirty() {
+            self.drop_doc(id, cx);
+            let _ = tx.send(true);
+            return rx;
+        }
+        let msg = format!("Do you want to save the changes you made to {}?", self.state.docs[i].doc.title());
+        self.in_window(cx, move |_, window, cx| {
+            cx.spawn_in(window, async move |this, cx| {
+                let detail = detail_text("Your changes will be lost if you don't save them.");
+                let close = match cx.prompt(PromptLevel::Warning, &msg, Some(&detail), &["Save", "Don't Save", "Cancel"]).await {
+                    // typed on while the save ran: the tab stays open with the newer text
+                    Ok(0) => save_flow(&this, id, false, cx).await && !is_dirty(&this, id, cx),
+                    Ok(1) => true,
+                    _ => false,
+                };
+                if close {
+                    let _ = this.update(cx, |this, cx| this.drop_doc(id, cx));
+                }
+                let _ = tx.send(close);
+            })
+            .detach();
+        });
+        rx
     }
 
     pub(super) fn drop_doc(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -139,6 +188,18 @@ impl Workbench {
         }
     }
 
+    /// Save one document from code that has no window at hand. The answer is true once it is on disk.
+    pub(super) fn save_doc(&mut self, id: u64, cx: &mut Context<Self>) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.in_window(cx, move |_, window, cx| {
+            cx.spawn_in(window, async move |this, cx| {
+                let _ = tx.send(save_flow(&this, id, false, cx).await);
+            })
+            .detach();
+        });
+        rx
+    }
+
     fn save_lock(&mut self, id: u64) -> Rc<futures::lock::Mutex<()>> {
         self.lifecycle.save_locks.entry(id).or_default().clone()
     }
@@ -151,6 +212,8 @@ impl Workbench {
         self.state.set_status(format!("Saved {title}"), false);
         self.watch_open_files();
         self.lsp_saved(id);
+        // ---- extensions hear about it too (ui::ext_host)
+        self.ext_saved(id, cx);
         // ---- Source Control refreshes after a save
         self.scm.update(cx, |s, cx| s.refresh(cx));
         cx.notify();
@@ -213,6 +276,8 @@ impl Workbench {
 
     /// A file open in the editor changed: clean documents show the new text, unsaved edits are kept.
     pub(super) fn changed_on_disk(&mut self, path: PathBuf, exists: bool, cx: &mut Context<Self>) {
+        // ---- (ui::hex_pane)
+        self.hex_changed_on_disk(&path, cx);
         let Some(i) = self.state.find_open_path(&path) else { return };
         let (id, title, dirty) = (self.state.docs[i].id, self.state.docs[i].doc.title(), self.state.docs[i].doc.is_dirty());
         cx.notify();
@@ -234,7 +299,11 @@ impl Workbench {
                     return;
                 }
                 this.state.docs[i].doc.reloaded(fresh);
-                this.state.set_status(format!("Reloaded {title}"), false);
+                // ---- Follow (Tail) Mode (ui::view_commands)
+                this.show_end(id);
+                if !this.state.docs[i].doc.tail {
+                    this.state.set_status(format!("Reloaded {title}"), false);
+                }
                 cx.notify();
             });
         })
@@ -322,30 +391,44 @@ impl Workbench {
         })
     }
 
-    /// At start-up: reopen the unsaved text of windows that ended without closing normally.
+    /// Bring the journals up to date before returning.
+    fn write_journals_now(&mut self) -> Result<(), String> {
+        let hot = self.lifecycle.hot_exit.clone();
+        for d in self.state.docs.iter().filter(|d| d.doc.is_dirty()) {
+            let version = d.doc.model.version();
+            if self.lifecycle.journaled.get(&d.id) != Some(&version) || self.lifecycle.recovered.contains_key(&d.id) {
+                let id = hot.id_for(d.id);
+                hot.write(&id, journal_of(&id, &d.doc, d.doc.model.text()))?;
+                self.lifecycle.journaled.insert(d.id, version);
+                if let Some(old) = self.lifecycle.recovered.remove(&d.id) {
+                    hot.forget(&old);
+                }
+            }
+        }
+        let clean: Vec<u64> = self.lifecycle.journaled.keys().filter(|id| !self.state.docs.iter().any(|d| d.id == **id && d.doc.is_dirty())).copied().collect();
+        clean.iter().for_each(|id| hot.remove(&hot.id_for(*id)));
+        Ok(())
+    }
+
+    /// Reopen the unsaved text of windows that ended without closing normally.
     pub fn restore_unsaved(&mut self, cx: &mut Context<Self>) {
         let hot = self.lifecycle.hot_exit.clone();
-        let svc = self.services.clone();
         cx.spawn(async move |this, cx| {
-            let h = hot.clone();
-            let left = cx.background_spawn(async move { h.left_over() }).await;
+            let left = cx.background_spawn(async move { hot.left_over() }).await;
+            if let Ok(rest) = this.update(cx, |this, cx| this.restore_left(left, cx)) {
+                rest.await;
+            }
+        })
+        .detach();
+    }
+
+    /// Journals that no tab of the session accounts for.
+    pub(super) fn restore_left(&mut self, left: Vec<Recovered>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             let mut n = 0;
             for j in left {
-                let on_disk = match &j.path {
-                    Some(p) => load_document_as(&svc, p.clone(), Some(&j.encoding)).await.ok(),
-                    None => None,
-                };
-                if on_disk.as_ref().is_some_and(|d| d.model.text() == crate::editor::model::normalize_eol(&j.text)) {
-                    // the text reached the disk after the journal was written: nothing to recover
-                    let h = hot.clone();
-                    cx.background_spawn(async move { h.forget(&j.id) }).await;
-                    continue;
-                }
-                n += 1;
-                let _ = this.update(cx, |this, cx| {
-                    this.add_recovered(j, on_disk);
-                    cx.notify();
-                });
+                let Ok(one) = this.update(cx, |this, cx| this.recover(j, cx)) else { return };
+                n += usize::from(one.await.is_some());
             }
             if n > 0 {
                 let _ = this.update(cx, |this, cx| {
@@ -355,7 +438,28 @@ impl Workbench {
                 });
             }
         })
-        .detach();
+    }
+
+    /// Open one journal in a tab; `None` when the file already holds its text.
+    pub(super) fn recover(&mut self, j: Recovered, cx: &mut Context<Self>) -> Task<Option<u64>> {
+        let (hot, svc) = (self.lifecycle.hot_exit.clone(), self.services.clone());
+        cx.spawn(async move |this, cx| {
+            let on_disk = match &j.path {
+                Some(p) => load_document_as(&svc, p.clone(), Some(&j.encoding)).await.ok(),
+                None => None,
+            };
+            if on_disk.as_ref().is_some_and(|d| d.model.text() == crate::editor::model::normalize_eol(&j.text)) {
+                // the text reached the disk after the journal was written: nothing to recover
+                cx.background_spawn(async move { hot.forget(&j.id) }).await;
+                return None;
+            }
+            this.update(cx, |this, cx| {
+                this.add_recovered(j, on_disk);
+                cx.notify();
+                this.state.doc().map(|d| d.id)
+            })
+            .ok()?
+        })
     }
 
     fn add_recovered(&mut self, j: Recovered, on_disk: Option<Document>) {
@@ -369,6 +473,9 @@ impl Workbench {
             }
         } else {
             self.state.new_untitled();
+        }
+        if j.path.is_none() {
+            self.state.rename_untitled(&j.title);
         }
         let svc = self.services.clone();
         let Some(d) = self.state.doc_mut() else { return };

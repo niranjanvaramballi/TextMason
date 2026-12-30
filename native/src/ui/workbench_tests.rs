@@ -99,7 +99,8 @@ fn multiple_cursors_and_find_replace_from_the_keyboard(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("escape");
     wb.read_with(cx, |w, _| assert!(!w.state.find.open));
     cx.simulate_keystrokes("ctrl-alt-up");
-    cx.simulate_keystrokes("alt-c alt-w alt-r");
+    // Alt+C is the column editor unless the find bar has the keyboard
+    cx.simulate_keystrokes("ctrl-f alt-c alt-w alt-r");
     wb.read_with(cx, |w, _| assert_eq!(w.state.find.opts, crate::editor::FindOptions { case_sensitive: true, whole_word: true, regex: true }));
 }
 
@@ -123,7 +124,9 @@ fn opens_edits_and_saves_through_the_file_service(cx: &mut TestAppContext) {
     wb.read_with(cx, |w, _| assert_eq!(w.state.docs.len(), 1, "an open file is focused, not opened twice"));
     std::fs::write(dir.join("bin.dat"), [0x7fu8, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
     wb.update(cx, |w, cx| w.open_path(dir.join("bin.dat"), cx));
-    wait_until(cx, &wb, |w| w.state.status.as_ref().is_some_and(|s| s.0.contains("binary")));
+    // ---- (ui::hex_pane)
+    wait_until(cx, &wb, |w| w.front::<super::super::hex_pane::HexPane>().is_some());
+    wb.read_with(cx, |w, _| assert_eq!(w.state.docs.len(), 1));
 }
 
 #[gpui::test]

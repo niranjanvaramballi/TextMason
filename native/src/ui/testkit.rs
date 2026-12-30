@@ -78,3 +78,44 @@ pub fn answer(cx: &mut VisualTestContext, button: &str) -> String {
     cx.run_until_parked();
     message
 }
+
+/// A new, unsaved document with this text and the caret at its start.
+pub fn typed(cx: &mut VisualTestContext, wb: &Entity<Workbench>, text: &str) {
+    wb.update(cx, |w, cx| w.new_with(text, None, cx));
+    cx.run_until_parked();
+}
+
+/// Wait for the dialog, fill in some of its fields and accept it.
+#[track_caller]
+pub fn fill(cx: &mut VisualTestContext, wb: &Entity<Workbench>, values: &[(&str, &str)]) {
+    let dialog = wb.read_with(cx, |w, _| w.features.dialog.clone());
+    wait_for(cx, "dialog open", |cx| dialog.read_with(cx, |d, _| d.is_open()));
+    dialog.update(cx, |d, cx| {
+        values.iter().for_each(|(id, v)| d.set(id, v, cx));
+        d.finish(true, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Wait for the list to choose from and take the first item that matches.
+#[track_caller]
+pub fn pick(cx: &mut VisualTestContext, wb: &Entity<Workbench>, text: &str) {
+    let list = wb.read_with(cx, |w, _| w.tools.pick.clone());
+    wait_for(cx, "list open", |cx| list.read_with(cx, |p, _| p.is_open()));
+    list.update(cx, |p, cx| p.set_text(text, cx));
+    cx.run_until_parked();
+    list.update(cx, |p, cx| p.finish(true, cx));
+    cx.run_until_parked();
+}
+
+#[track_caller]
+pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.run_until_parked();
+    let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen"));
+    cx.simulate_click(b.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
+pub fn status(cx: &mut VisualTestContext, wb: &Entity<Workbench>) -> String {
+    wb.read_with(cx, |w, _| w.state.status.as_ref().map(|s| s.0.clone()).unwrap_or_default())
+}

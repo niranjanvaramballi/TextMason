@@ -554,27 +554,27 @@ fn copying_lines() {
 fn comments_toggle() {
     let slashes = CommentStyle::for_file("a.rs").unwrap();
     let mut e = at("  [a\n\n    b]\nc");
-    e.toggle_comment(slashes);
+    e.toggle_comment(slashes.clone());
     assert_eq!(e.text(), "  // a\n\n  //   b\nc");
-    e.toggle_comment(slashes);
+    e.toggle_comment(slashes.clone());
     assert_eq!(e.text(), "  a\n\n    b\nc");
     let mut e = at("[// a\nb]");
-    e.toggle_comment(slashes);
+    e.toggle_comment(slashes.clone());
     assert_eq!(e.text(), "// // a\n// b", "mixed lines are all commented");
     let mut e = at("//x|");
-    e.toggle_comment(slashes);
+    e.toggle_comment(slashes.clone());
     assert_eq!(show(&e), "x|");
     let mut e = at("|");
-    e.toggle_comment(slashes);
+    e.toggle_comment(slashes.clone());
     assert_eq!(show(&e), "// |");
     let html = CommentStyle::for_file("C:\\w\\index.HTML").unwrap();
     let mut e = at(" <b>é</b>|");
-    e.toggle_comment(html);
+    e.toggle_comment(html.clone());
     assert_eq!(e.text(), " <!-- <b>é</b> -->");
-    e.toggle_comment(html);
+    e.toggle_comment(html.clone());
     assert_eq!(e.text(), " <b>é</b>");
     let mut e = at("<!-- -->|");
-    e.toggle_comment(html);
+    e.toggle_comment(html.clone());
     assert_eq!(e.text(), "");
     for (f, open) in [("Makefile", "#"), (".gitignore", "#"), ("q.sql", "--"), ("x.css", "/*"), ("run.bat", "rem")] {
         assert_eq!(CommentStyle::for_file(f).unwrap().open, open, "{f}");

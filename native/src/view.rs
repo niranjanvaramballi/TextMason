@@ -1,7 +1,7 @@
 //! How a document is laid out in the editor: word wrap from the settings, folded regions, and what they mean for
 //! carets and scrolling. Scroll positions count screen rows (see [`crate::editor::DisplayMap`]).
 use crate::document::Document;
-use crate::editor::fold::{all_folds, fold_around, fold_at};
+use crate::editor::fold::{all_folds, fold_around, fold_at, is_foldable, Fold};
 use crate::editor::{map_line, Motion, Selection};
 use crate::state::{OpenDoc, State};
 use serde_json::Value;
@@ -59,7 +59,31 @@ pub enum FoldCmd {
     UnfoldAll,
 }
 
+/// The region that begins at `line`: what a user-defined language marks with its own words, or the deeper indentation.
+fn region_at(doc: &Document, line: usize) -> Option<Fold> {
+    match doc.line_syntax.as_ref().and_then(|s| s.folds(doc.model.rope())) {
+        Some(f) => f.iter().rev().find(|(a, _)| *a == line).map(|(start, end)| Fold { start: *start, end: *end }),
+        None => fold_at(doc.model.rope(), line, doc.model.tab_size),
+    }
+}
+
+/// The innermost region `line` begins or lies in.
+fn region_around(doc: &Document, line: usize) -> Option<Fold> {
+    match doc.line_syntax.as_ref().and_then(|s| s.folds(doc.model.rope())) {
+        Some(f) => f.iter().filter(|(a, b)| *a <= line && line <= *b).max_by_key(|(a, b)| (*a, std::cmp::Reverse(*b))).map(|(start, end)| Fold { start: *start, end: *end }),
+        None => fold_around(doc.model.rope(), line, doc.model.tab_size),
+    }
+}
+
 impl Document {
+    /// Cheap test for the arrow in the gutter.
+    pub fn can_fold(&self, line: usize) -> bool {
+        match self.line_syntax.as_ref().and_then(|s| s.folds(self.model.rope())) {
+            Some(f) => f.binary_search_by_key(&line, |f| f.0).is_ok(),
+            None => is_foldable(self.model.rope(), line, self.model.tab_size),
+        }
+    }
+
     /// The mode in effect: Alt+Z on this document wins over the setting.
     pub fn wrap_mode(&self) -> WrapMode {
         match (self.wrap_toggled, self.wrap_setting) {
@@ -134,7 +158,7 @@ impl State {
         d.relayout(|doc| {
             let rope = doc.model.rope();
             match cmd {
-                FoldCmd::FoldAll => doc.view.fold(all_folds(rope, tab), rope),
+                FoldCmd::FoldAll => doc.view.fold(doc.line_syntax.as_ref().and_then(|s| s.folds(rope)).map_or_else(|| all_folds(rope, tab), |f| f.iter().map(|(start, end)| Fold { start: *start, end: *end }).collect()), rope),
                 FoldCmd::UnfoldAll => {
                     doc.view.unfold(|_| true, rope);
                 }
@@ -145,7 +169,7 @@ impl State {
                             doc.view.unfold(|f| f.start == l, rope);
                         } else {
                             // on a line that is folded already, fold what is around it
-                            let around = if folded { l.checked_sub(1).and_then(|p| fold_around(rope, p, tab)).filter(|f| f.end >= l) } else { fold_around(rope, l, tab) };
+                            let around = if folded { l.checked_sub(1).and_then(|p| region_around(doc, p)).filter(|f| f.end >= l) } else { region_around(doc, l) };
                             doc.view.fold(around, rope);
                         }
                     }
@@ -160,14 +184,14 @@ impl State {
     /// A click on the arrow in the gutter. False when the line has nothing to fold.
     pub fn toggle_fold_at(&mut self, line: usize) -> bool {
         let Some(d) = self.doc_mut() else { return false };
-        let tab = d.doc.model.tab_size;
-        if !d.doc.view.is_folded(line) && fold_at(d.doc.model.rope(), line, tab).is_none() {
+        if !d.doc.view.is_folded(line) && region_at(&d.doc, line).is_none() {
             return false;
         }
         d.relayout(|doc| {
             let rope = doc.model.rope();
             if !doc.view.unfold(|f| f.start == line, rope) {
-                doc.view.fold(fold_at(rope, line, tab), rope);
+                let region = region_at(doc, line);
+                doc.view.fold(region, rope);
             }
         });
         self.carets_out_of_folds(None);

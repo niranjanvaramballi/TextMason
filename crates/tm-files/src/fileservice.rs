@@ -576,6 +576,58 @@ pub fn write(backup_dir: &Path, p: &str, text: &str, opts: &WriteOpts) -> Result
     }
 }
 
+/// Overwrite single bytes of a file without changing its size (the hex view). `seen` is the time and size the file had
+/// when it was read: with another one, nothing is written. A write that fails part-way is taken back.
+pub fn patch_bytes(backup_dir: &Path, p: &str, edits: &[(u64, u8)], seen: (Option<f64>, Option<u64>), clear_readonly: bool) -> Result<Value, String> {
+    let path = Path::new(p);
+    let meta = std::fs::metadata(path).map_err(|e| node_err(&e, "open", path))?;
+    let now = sig(path);
+    if seen.0.is_some_and(|t| t != now.mtime) || seen.1.is_some_and(|s| s != now.size) {
+        return Ok(json!({ "ok": false, "error": "changed" }));
+    }
+    if edits.iter().any(|(at, _)| *at >= now.size) {
+        return Err("A change lies past the end of the file".into());
+    }
+    let failed = |e: io::Error| Ok(json!({ "ok": false, "error": code_of(&e), "message": e.to_string() }));
+    if is_readonly(&meta) {
+        if !clear_readonly {
+            return Ok(json!({ "ok": false, "error": "readonly" }));
+        }
+        if let Err(e) = make_writable(path, &meta) {
+            return failed(e);
+        }
+    }
+    backup(backup_dir, p);
+    let _saving = Saving::begin(p); // until the save has been recorded below
+    let write = |f: &mut std::fs::File, list: &[(u64, u8)]| -> io::Result<()> {
+        for (at, b) in list {
+            f.seek(SeekFrom::Start(*at))?;
+            f.write_all(&[*b])?;
+        }
+        f.sync_all()
+    };
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let mut old = Vec::with_capacity(edits.len());
+        for (at, _) in edits {
+            let mut b = [0u8];
+            f.seek(SeekFrom::Start(*at))?;
+            f.read_exact(&mut b)?;
+            old.push((*at, b[0]));
+        }
+        write(&mut f, edits).inspect_err(|_| {
+            old.reverse();
+            let _ = write(&mut f, &old);
+        })
+    })();
+    if let Err(e) = result {
+        return failed(e);
+    }
+    let s = sig(path);
+    remember_own_write(p, s.mtime, s.size);
+    Ok(json!({ "ok": true, "mtime": s.mtime, "size": s.size }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +767,29 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
         let names: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert!(!names.iter().any(|n| n.ends_with(".tmp")), "{names:?}");
+    }
+
+    #[test]
+    fn single_bytes_are_overwritten_in_the_file_that_was_read() {
+        let d = temp_dir("patch");
+        let f = d.join("a.bin");
+        std::fs::write(&f, [0u8, 1, 2, 3]).unwrap();
+        let (p, bak) = (f.to_str().unwrap(), d.join("B"));
+        let seen = (Some(sig(&f).mtime), Some(4));
+        let r = patch_bytes(&bak, p, &[(3, 0xff), (0, 0x7f)], seen, false).unwrap();
+        assert_eq!((&r["ok"], &r["size"]), (&json!(true), &json!(4)));
+        assert_eq!(std::fs::read(&f).unwrap(), [0x7f, 1, 2, 0xff]);
+        assert_eq!(std::fs::read_dir(&bak).unwrap().count(), 1, "the old file is kept");
+        assert!(patch_bytes(&bak, p, &[(4, 0)], (None, None), false).is_err());
+        std::fs::write(&f, [9u8; 5]).unwrap();
+        assert_eq!(patch_bytes(&bak, p, &[(0, 0)], seen, false).unwrap()["error"], "changed");
+        assert_eq!(std::fs::read(&f).unwrap(), [9u8; 5]);
+        let mut perm = std::fs::metadata(&f).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&f, perm).unwrap();
+        assert_eq!(patch_bytes(&bak, p, &[(0, 0)], (None, None), false).unwrap()["error"], "readonly");
+        assert_eq!(patch_bytes(&bak, p, &[(0, 0)], (None, None), true).unwrap()["ok"], true);
+        assert!(patch_bytes(&bak, d.join("none").to_str().unwrap(), &[], (None, None), false).is_err());
     }
 
     #[test]

@@ -236,7 +236,7 @@ fn breakpoints_toggle_from_f9_and_the_gutter_persist_and_paint(cx: &mut TestAppC
     let (_, events) = NativeHost::with_user_data(dir.join("ud"));
     let again = cx.update(|_, cx| cx.new(|cx| Workbench::new(svc.clone(), events, cx)));
     again.read_with(cx, |w, _| assert_eq!(w.state.debug.breakpoints.count(), 3));
-    cx.simulate_keystrokes("ctrl-shift-d");
+    wb.update(cx, |w, cx| w.show_debug(cx));
     wb.read_with(cx, |w, _| assert_eq!((w.state.side_view, w.state.sidebar), (SideView::Debug, true)));
     cx.simulate_keystrokes("ctrl-shift-y");
     cx.run_until_parked();

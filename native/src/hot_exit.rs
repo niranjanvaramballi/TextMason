@@ -49,6 +49,7 @@ pub struct Recovered {
     pub eol: &'static str,
     /// The file as it was when the text was last read or saved.
     pub disk: Option<DiskSig>,
+    pub title: String,
 }
 
 pub fn parse_journal(v: &Value) -> Option<Recovered> {
@@ -64,6 +65,7 @@ pub fn parse_journal(v: &Value) -> Option<Recovered> {
             _ => "LF",
         },
         disk: disk_sig(&json!({ "mtime": v["diskMtime"], "size": v["diskSize"] })),
+        title: v["title"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -142,6 +144,15 @@ impl HotExit {
         }
     }
 
+    /// A close that keeps the unsaved text: the journals stay, and count as left over from now on.
+    pub fn keep(&self) {
+        let mut f = self.files();
+        f.closed = true;
+        if f.lock.take().is_some() {
+            let _ = std::fs::remove_file(lock_path(&self.dir(), &self.session));
+        }
+    }
+
     /// Journals of native windows that are no longer running.
     pub fn left_over(&self) -> Vec<Recovered> {
         let dir = self.dir();
@@ -192,7 +203,7 @@ mod tests {
         let mut d = Document::open(PathBuf::from("/w/a.py"), "x", "utf16le".into(), true, "CRLF");
         d.disk = Some((12.5, 4));
         let r = parse_journal(&journal_of("native-1-1", &d, "xy".into())).unwrap();
-        assert_eq!(r, Recovered { id: "native-1-1".into(), path: Some("/w/a.py".into()), text: "xy".into(), encoding: "utf16le".into(), bom: true, eol: "CRLF", disk: Some((12.5, 4)) });
+        assert_eq!(r, Recovered { id: "native-1-1".into(), path: Some("/w/a.py".into()), text: "xy".into(), encoding: "utf16le".into(), bom: true, eol: "CRLF", disk: Some((12.5, 4)), title: "a.py".into() });
         let u = parse_journal(&journal_of("native-1-2", &Document::untitled(1), "t".into())).unwrap();
         assert_eq!((u.path, u.disk), (None, None));
         assert!(parse_journal(&json!({"id": "x"})).is_none());
@@ -209,7 +220,8 @@ mod tests {
         svc.call_blocking("hotexit:write", vec![json!("d1"), json!({"id": "d1", "text": "tauri"})]).unwrap();
         let second = HotExit::new(svc.clone());
         assert!(second.left_over().is_empty(), "the first window is still running");
-        drop(first);
+        first.keep();
+        first.write(&id, json!({"id": id, "text": "late"})).unwrap();
         let left = second.left_over();
         assert_eq!(left.iter().map(|j| j.text.as_str()).collect::<Vec<_>>(), ["draft"]);
         second.forget(&id);

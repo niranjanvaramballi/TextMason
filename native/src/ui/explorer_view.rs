@@ -136,6 +136,11 @@ impl Workbench {
             if window.is_window_active() {
                 this.refresh_explorer(cx);
                 this.check_open_files(cx);
+                // ---- what was copied in other programs (ui::clips)
+                this.remember_clipboard(cx);
+            } else {
+                // ---- auto save (ui::files)
+                this.save_on_focus_change(cx);
             }
         })
         .detach();

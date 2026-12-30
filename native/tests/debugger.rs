@@ -59,12 +59,12 @@ fn launch_json_session_stops_at_a_breakpoint_shows_state_steps_and_exits(cx: &mu
     let key = prog.to_string_lossy().into_owned();
     wb.read_with(cx, |w, _| assert_eq!(w.state.debug.breakpoints.of(&key)[0].line, 3));
 
-    cx.simulate_keystrokes("ctrl-shift-d");
+    wb.update(cx, |w, cx| w.show_debug(cx));
     wait_until(cx, &wb, "configurations read", |w| w.state.debug.config_names() == ["Fake"]);
     cx.simulate_keystrokes("f5");
     wait_until(cx, &wb, "paused at the breakpoint", |w| w.state.debug.frame.as_ref().is_some_and(|f| f.line == 3));
     wb.read_with(cx, |w, _| {
-        assert_eq!(debug_view::gutter_marks(&w.state, 0..5).paused, Some(2), "the paused line is marked in the editor");
+        assert_eq!(debug_view::gutter_marks(&w.state, &w.state.doc().unwrap().doc, 0..5).paused, Some(2), "the paused line is marked in the editor");
         assert_eq!(w.state.debug.breakpoints.of(&key)[0].verified, Some(true));
         assert!(w.state.debug.console_open);
         assert_eq!(w.state.debug.last_config, "Fake");
@@ -109,7 +109,7 @@ fn launch_json_session_stops_at_a_breakpoint_shows_state_steps_and_exits(cx: &mu
     wait_until(cx, &wb, "session ended", |w| !w.state.debug.is_running());
     wb.read_with(cx, |w, _| {
         assert!(w.state.debug.frame.is_none());
-        assert_eq!(debug_view::gutter_marks(&w.state, 0..5).paused, None);
+        assert_eq!(debug_view::gutter_marks(&w.state, &w.state.doc().unwrap().doc, 0..5).paused, None);
     });
     let lines = console(&wb, cx);
     for needle in ["Starting \"Fake\"…", "program finished", "Process exited with code 0.", "Session \"Fake\" ended."] {
@@ -131,7 +131,7 @@ fn launch_json_session_stops_at_a_breakpoint_shows_state_steps_and_exits(cx: &mu
 
     // a configuration name that launch.json does not have is reported, nothing starts
     wb.update(cx, |w, cx| w.debug_start(Some("Nope".into()), cx));
-    wait_until(cx, &wb, "missing configuration reported", |w| w.state.status.as_ref().is_some_and(|s| s.0.contains("Choose a launch configuration")));
+    wait_until(cx, &wb, "missing configuration reported", |w| w.state.status.as_ref().is_some_and(|s| s.0.contains("no configuration called \"Nope\"")));
     assert!(!wb.read_with(cx, |w, _| w.state.debug.is_running()));
 
     // restart (this adapter has no restart request: the session is stopped and started again), then stop

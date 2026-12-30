@@ -3,7 +3,7 @@
 //! [`crate::debug::DebugState`]; this file draws it and talks to the debug service (`debug:*` channels, `debug:event`).
 use super::editor_element::{hex, EditorLayout};
 use super::workbench::{button, field_view, Workbench};
-use crate::debug::{preset_for, ConsoleKind, DebugField, Follow, Frame, Target, VarRow};
+use crate::debug::{Breakpoint, ConsoleKind, DebugField, Follow, Frame, Target, VarRow};
 use crate::services::Services;
 use crate::state::{Focus, SideView, State};
 use crate::theme::Theme;
@@ -18,6 +18,8 @@ use std::sync::OnceLock;
 use tm_core::Res;
 
 const BREAKPOINT: u32 = 0xE51400;
+const BREAKPOINT_CONDITION: u32 = 0xE8850C;
+const LOGPOINT: u32 = 0x3794FF;
 const BREAKPOINT_UNVERIFIED: u32 = 0x9E6A6A;
 const BREAKPOINT_DISABLED: u32 = 0x8C8C8C;
 const PAUSED_MARK: u32 = 0xFFCC00;
@@ -31,8 +33,8 @@ pub struct GutterMarks {
     pub paused: Option<usize>,
 }
 
-pub fn gutter_marks(state: &State, lines: Range<usize>) -> GutterMarks {
-    let Some(path) = state.doc().and_then(|d| d.doc.path.as_ref()).map(|p| p.to_string_lossy().into_owned()) else { return GutterMarks::default() };
+pub fn gutter_marks(state: &State, doc: &crate::document::Document, lines: Range<usize>) -> GutterMarks {
+    let Some(path) = doc.path.as_ref().map(|p| p.to_string_lossy().into_owned()) else { return GutterMarks::default() };
     let breakpoints = state
         .debug
         .breakpoints
@@ -40,9 +42,19 @@ pub fn gutter_marks(state: &State, lines: Range<usize>) -> GutterMarks {
         .iter()
         .map(|b| (b.line - 1, b))
         .filter(|(l, _)| lines.contains(l))
-        .map(|(l, b)| (l, if !b.enabled { BREAKPOINT_DISABLED } else if b.verified == Some(false) { BREAKPOINT_UNVERIFIED } else { BREAKPOINT }))
+        .map(|(l, b)| (l, breakpoint_color(b)))
         .collect();
     GutterMarks { breakpoints, paused: state.debug.current_line(&path, cfg!(windows)) }
+}
+
+fn breakpoint_color(b: &Breakpoint) -> u32 {
+    match b {
+        _ if !b.enabled => BREAKPOINT_DISABLED,
+        _ if b.verified == Some(false) => BREAKPOINT_UNVERIFIED,
+        _ if b.log_message.is_some() => LOGPOINT,
+        _ if b.condition.is_some() || b.hit_condition.is_some() => BREAKPOINT_CONDITION,
+        _ => BREAKPOINT,
+    }
 }
 
 /// Background of the line where execution is paused.
@@ -69,7 +81,7 @@ pub fn load_debug_store(svc: &Services, state: &mut State) {
     }
 }
 
-fn request(svc: &Services, session: u64, command: &str, args: Value) -> impl Future<Output = Res> + Send + 'static {
+pub(super) fn request(svc: &Services, session: u64, command: &str, args: Value) -> impl Future<Output = Res> + Send + 'static {
     svc.call("debug:request", vec![json!(session), json!(command), args])
 }
 
@@ -77,12 +89,12 @@ impl Workbench {
     pub fn show_debug(&mut self, cx: &mut Context<Self>) {
         self.state.sidebar = true;
         self.state.side_view = SideView::Debug;
-        self.reload_launch(None, cx);
+        self.reload_launch(cx);
         cx.notify();
     }
 
-    /// Read `.textmason/launch.json` again; with `start`, start that configuration (or the default one) afterwards.
-    fn reload_launch(&mut self, start: Option<Option<String>>, cx: &mut Context<Self>) {
+    /// Read `.textmason/launch.json` again.
+    fn reload_launch(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.state.explorer.root.clone() else {
             self.state.debug.set_launch_json(None);
             return;
@@ -94,18 +106,6 @@ impl Workbench {
             let text = svc.call("fs:readText", vec![json!(path)]).await.ok().and_then(|v| v.as_str().map(String::from));
             let _ = this.update(cx, |this, cx| {
                 this.state.debug.set_launch_json(text.as_deref());
-                if let Some(name) = start {
-                    let d = &this.state.debug;
-                    match name.or_else(|| d.default_config()).filter(|n| d.config_names().contains(n)) {
-                        Some(n) => this.debug_launch(Target::Config(n), folder, cx),
-                        None => {
-                            let msg = if d.configs.is_empty() && d.config_error.is_none() { "Create a launch configuration (.textmason/launch.json) to debug this folder" } else { "Choose a launch configuration in Run and Debug" };
-                            this.state.set_status(msg, false);
-                            this.state.sidebar = true;
-                            this.state.side_view = SideView::Debug;
-                        }
-                    }
-                }
                 cx.notify();
             });
         })
@@ -123,22 +123,7 @@ impl Workbench {
         }
     }
 
-    /// Start a launch.json configuration (folder open) or the built-in preset for the open file (no folder).
-    pub fn debug_start(&mut self, name: Option<String>, cx: &mut Context<Self>) {
-        if self.state.explorer.root.is_some() {
-            self.reload_launch(Some(name), cx);
-            return;
-        }
-        let Some((path, lang)) = self.state.doc().and_then(|d| d.doc.path.as_ref().map(|p| (p.clone(), d.doc.language.name()))) else {
-            self.state.set_status("Open a folder or save the file to debug it", false);
-            cx.notify();
-            return;
-        };
-        let folder = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        self.debug_launch(Target::Preset(preset_for(lang).to_string()), folder, cx);
-    }
-
-    fn debug_launch(&mut self, target: Target, folder: String, cx: &mut Context<Self>) {
+    pub(super) fn debug_launch(&mut self, target: Target, folder: String, cx: &mut Context<Self>) {
         let file = self.state.doc().and_then(|d| d.doc.path.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let label = match &target {
             Target::Config(n) => {
@@ -348,6 +333,23 @@ impl Workbench {
         }
     }
 
+    /// A value was changed: ask for all values on screen again.
+    pub(super) fn debug_reload_values(&mut self, cx: &mut Context<Self>) {
+        self.state.debug.children.clear();
+        self.state.debug.in_flight.clear();
+        self.debug_fetch_variables(cx);
+        self.debug_eval_watches(cx);
+        cx.notify();
+    }
+
+    pub(super) fn debug_watch(&mut self, expression: &str, cx: &mut Context<Self>) {
+        if self.state.debug.add_watch(expression) {
+            self.persist_debug(cx);
+            self.debug_eval_watches(cx);
+        }
+        cx.notify();
+    }
+
     pub fn debug_toggle_variable(&mut self, key: &str, cx: &mut Context<Self>) {
         self.state.debug.toggle_expanded(key);
         self.debug_fetch_variables(cx);
@@ -426,38 +428,11 @@ impl Workbench {
         cx.notify();
     }
 
-    fn function_breakpoints_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn function_breakpoints_changed(&mut self, cx: &mut Context<Self>) {
         let wire = self.state.debug.function_wire();
         self.debug_call(self.services.call("debug:setFunctionBreakpoints", vec![wire]), cx);
         self.persist_debug(cx);
         cx.notify();
-    }
-
-    fn create_launch_json(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self.state.explorer.root.clone() else { return };
-        let lang = self.state.doc().map_or("Python", |d| d.doc.language.name());
-        let text = crate::debug::launch_file_for(lang);
-        let dir = Path::new(&folder).join(".textmason");
-        let file = dir.join("launch.json");
-        let svc = self.services.clone();
-        cx.spawn(async move |this, cx| {
-            let made = async {
-                svc.call("fs:mkdir", vec![json!(dir.to_string_lossy())]).await?;
-                svc.call("fs:write", vec![json!(file.to_string_lossy()), json!(text), json!({"encoding": "utf8", "eol": "LF"})]).await
-            }
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                match made {
-                    Ok(_) => {
-                        this.reload_launch(None, cx);
-                        this.open_path(file, cx);
-                    }
-                    Err(e) => this.state.set_status(format!("Could not create launch.json: {e}"), true),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     // ---- drawing
@@ -518,7 +493,7 @@ impl Workbench {
         if names.is_empty() {
             body = body.child(muted(if self.state.explorer.root.is_some() { "No launch configurations.".into() } else { "No folder is open: F5 debugs the open file.".into() }));
             if self.state.explorer.root.is_some() {
-                body = body.child(div().px_3().child(button("debug-create-launch", "Create launch.json", t).on_click(cx.listener(|this, _, _, cx| this.create_launch_json(cx)))));
+                body = body.child(div().px_3().child(button("debug-create-launch", "Create launch.json", t).on_click(cx.listener(|this, _, _, cx| this.debug_add_configuration(cx)))));
             }
         }
         for (i, n) in names.into_iter().enumerate() {
@@ -630,8 +605,8 @@ impl Workbench {
             let rel = crate::quick_open::relative(root.as_deref(), path);
             for b in list {
                 k += 1;
-                let (p1, p2, p3, line, enabled) = (path.clone(), path.clone(), path.clone(), b.line, b.enabled);
-                let color = if !b.enabled { BREAKPOINT_DISABLED } else if b.verified == Some(false) { BREAKPOINT_UNVERIFIED } else { BREAKPOINT };
+                let (p1, p2, p3, p4, line, enabled) = (path.clone(), path.clone(), path.clone(), path.clone(), b.line, b.enabled);
+                let color = breakpoint_color(b);
                 body = body.child(
                     row(SharedString::from(format!("debug-bp-{k}")))
                         .child(div().id(SharedString::from(format!("debug-bp-check-{k}"))).cursor_pointer().child(check(enabled, t)).on_click(cx.listener(move |this, _, _, cx| {
@@ -646,9 +621,11 @@ impl Workbench {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .cursor_pointer()
-                                .child(SharedString::from(format!("{rel}:{line}")))
+                                .whitespace_nowrap()
+                                .child(SharedString::from(format!("{rel}:{line}{}", if b.details().is_empty() { String::new() } else { format!("  {}", b.details()) })))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_at(PathBuf::from(&p2), line - 1, 0, 0, cx))),
                         )
+                        .child(div().id(SharedString::from(format!("debug-bp-edit-{k}"))).px_1().cursor_pointer().text_color(hex(t.muted)).child("✎").on_click(cx.listener(move |this, _, _, cx| this.debug_edit_breakpoint(Some((p4.clone(), line)), cx))))
                         .child(close_button(SharedString::from(format!("debug-bp-remove-{k}")), t).on_click(cx.listener(move |this, _, _, cx| {
                             let key = this.state.debug.breakpoints.remove(&p3, line);
                             this.breakpoints_changed(&key, cx);
@@ -678,7 +655,8 @@ impl Workbench {
         } else {
             div().w(px(12.)).into_any_element()
         };
-        let key = r.key.clone();
+        let (key, menu, set) = (r.key.clone(), r.clone(), r.clone());
+        let leaf = r.reference == 0;
         let mut el = div()
             .id(SharedString::from(format!("debug-var-{i}")))
             .h(px(22.))
@@ -697,6 +675,15 @@ impl Workbench {
         } else {
             el = el.child(div().text_color(hex(t.syntax.property)).child(SharedString::from(r.name))).child(div().text_color(hex(t.muted)).child(":")).child(div().text_color(hex(t.fg)).child(SharedString::from(r.value)));
         }
+        // the right button offers what can be done with a value; a double click changes a simple one
+        let el = el.when(!menu.is_scope, |el| el.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, _, _, cx| this.debug_value_menu(menu.clone(), cx))));
+        let el = el.when(leaf && !set.is_scope, |el| {
+            el.on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                if e.click_count() == 2 {
+                    this.debug_set_value(set.clone(), cx);
+                }
+            }))
+        });
         el.when(r.reference > 0, |el| el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.debug_toggle_variable(&key, cx))))
     }
 
@@ -776,7 +763,7 @@ mod tests {
     #[test]
     fn gutter_marks_follow_the_active_file() {
         let mut s = State::new(vec![]);
-        assert_eq!(gutter_marks(&s, 0..10), GutterMarks::default());
+        assert_eq!(gutter_marks(&s, &crate::document::Document::untitled(1), 0..10), GutterMarks::default());
         s.add(Document::open(PathBuf::from("/w/a.py"), "a\nb\nc\n", "utf8".into(), false, "LF"));
         s.debug.breakpoints.toggle("/w/a.py", 2);
         s.debug.breakpoints.toggle("/w/a.py", 3);
@@ -785,9 +772,9 @@ mod tests {
         s.debug.breakpoints.toggle("/w/b.py", 1);
         s.debug.breakpoints.apply_verified("/w/a.py", &json!([{"verified": false}]));
         s.debug.focus_frame(1, Frame { id: 1, name: "m".into(), path: Some("/w/a.py".into()), line: 2, column: 1 });
-        assert_eq!(gutter_marks(&s, 0..10), GutterMarks { breakpoints: vec![(1, BREAKPOINT_UNVERIFIED), (2, BREAKPOINT_DISABLED)], paused: Some(1) });
+        assert_eq!(gutter_marks(&s, &s.doc().unwrap().doc, 0..10), GutterMarks { breakpoints: vec![(1, BREAKPOINT_UNVERIFIED), (2, BREAKPOINT_DISABLED)], paused: Some(1) });
         s.debug.breakpoints.apply_verified("/w/a.py", &json!([{"verified": true}]));
-        assert_eq!(gutter_marks(&s, 1..2).breakpoints, vec![(1, BREAKPOINT)]);
+        assert_eq!(gutter_marks(&s, &s.doc().unwrap().doc, 1..2).breakpoints, vec![(1, BREAKPOINT)]);
         assert_ne!(paused_line_color(&Theme::dark()), paused_line_color(&Theme::light()));
         assert_eq!(paused_mark_color(), PAUSED_MARK);
     }

@@ -1,6 +1,7 @@
 //! Headless UI tests for the terminal panel (a real shell through tm-term) and Source Control (a real temporary
 //! repository through tm-git), on GPUI's test platform.
 use super::super::actions;
+use super::super::diff_pane::DiffPane;
 use super::super::workbench::Workbench;
 use crate::host::NativeHost;
 use crate::scm::model::{Group, Repo};
@@ -203,22 +204,24 @@ fn source_control_on_a_real_repository(cx: &mut TestAppContext) {
     wb.read_with(cx, |w, app| assert_eq!(w.scm.read(app).model.status.branch, "main"));
 
     // the diff against HEAD, side by side and inline
-    wb.update(cx, |w, cx| w.scm.update(cx, |s, cx| s.open_diff(Group::Changes, "a.txt".into(), cx)));
-    wait_until(cx, &wb, "diff", |w, app| w.scm_diff(app).is_some());
+    wb.update(cx, |w, cx| w.git_open_change(Group::Changes, "a.txt".into(), cx));
+    wait_until(cx, &wb, "diff", |w, _| w.front::<DiffPane>().is_some());
     wb.read_with(cx, |w, app| {
-        let d = w.scm_diff(app).unwrap();
+        let d = w.front::<DiffPane>().unwrap();
         let d = d.read(app);
-        assert_eq!((d.diff.added, d.diff.removed), (2, 1));
+        assert_eq!((d.stats.added, d.stats.modified, d.stats.deleted), (1, 1, 0));
         assert!(d.title.starts_with("a.txt (HEAD)"));
     });
+    cx.run_until_parked();
     cx.simulate_keystrokes("escape");
-    wb.read_with(cx, |w, app| assert!(w.scm_diff(app).is_none(), "Escape closes the diff"));
+    cx.run_until_parked();
+    wb.read_with(cx, |w, _| assert!(w.tools.panes.open.is_empty(), "Escape closes the comparison"));
 
     // stage, unstage, discard (asks first)
     wb.update(cx, |w, cx| w.scm.update(cx, |s, cx| s.stage(vec!["a.txt".into()], true, cx)));
     wait_until(cx, &wb, "staged", |w, app| files(w, app, Group::Staged) == ["a.txt"] && files(w, app, Group::Changes).is_empty());
-    wb.update(cx, |w, cx| w.scm.update(cx, |s, cx| s.open_diff(Group::Staged, "a.txt".into(), cx)));
-    wait_until(cx, &wb, "staged diff", |w, app| w.scm_diff(app).is_some_and(|d| d.read(app).right_name.contains("staged")));
+    wb.update(cx, |w, cx| w.git_open_change(Group::Staged, "a.txt".into(), cx));
+    wait_until(cx, &wb, "staged diff", |w, app| w.front::<DiffPane>().is_some_and(|d| d.read(app).right.name.contains("staged")));
     wb.update(cx, |w, cx| w.scm.update(cx, |s, cx| s.stage(vec!["a.txt".into()], false, cx)));
     wait_until(cx, &wb, "unstaged", |w, app| files(w, app, Group::Changes) == ["a.txt"]);
     cx.update(|window, cx| wb.update(cx, |w, cx| w.scm.update(cx, |s, cx| s.discard(vec!["new.txt".into()], window, cx))));
@@ -247,17 +250,17 @@ fn source_control_on_a_real_repository(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.simulate_input("git: create branch");
     cx.simulate_keystrokes("enter");
-    wait_until(cx, &wb, "create prompt", |w, app| w.scm.read(app).model.prompt.is_some());
+    wait_until(cx, &wb, "name asked for", |w, app| w.features.dialog.read(app).is_open());
     cx.run_until_parked();
     cx.simulate_input("topic");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &wb, "on topic", |w, app| w.scm.read(app).model.status.branch == "topic");
-    wb.update(cx, |w, cx| w.git_switch_branch(cx));
-    wait_until(cx, &wb, "switch prompt", |w, app| w.scm.read(app).model.prompt.is_some());
+    wb.update(cx, |w, cx| w.git_checkout(None, cx));
+    wait_until(cx, &wb, "branches listed", |w, app| w.tools.pick.read(app).labels() == ["main", "topic"]);
     cx.run_until_parked();
     cx.simulate_input("mai");
     cx.simulate_keystrokes("enter");
-    wait_until(cx, &wb, "back on main", |w, app| w.scm.read(app).model.status.branch == "main" && w.scm.read(app).model.prompt.is_none());
+    wait_until(cx, &wb, "back on main", |w, app| w.scm.read(app).model.status.branch == "main" && !w.tools.pick.read(app).is_open());
 
     // a credential prompt (as tm-git emits it) is masked and answered
     services.host().emit("git:askpass", json!({"id": 77, "prompt": "Password for 'https://host':", "secret": true}));
@@ -318,4 +321,91 @@ fn git_not_found_offers_locate_git(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/definitely/not/git")]));
     wait_until(cx, &wb, "bad git rejected", |w, app| w.scm.read(app).model.error.is_some());
+}
+
+#[gpui::test]
+fn file_locations_in_the_output_open_the_file(cx: &mut TestAppContext) {
+    let (wb, cx, dir, services) = setup(cx);
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let (shell, folder) = (test_shell(&services), dir.to_string_lossy().into_owned());
+    wb.update(cx, |w, cx| w.terminal.update(cx, |t, cx| t.new_terminal(Some(folder), shell, cx)));
+    wait_until(cx, &wb, "terminal created", |w, app| w.terminal.read(app).panel.tabs.len() == 1);
+    let fh = wb.read_with(cx, |w, app| w.terminal.read(app).focus_handle.clone());
+    cx.update(|window, cx| window.focus(&fh, cx));
+    cx.simulate_input("echo gone.txt:1 a.txt:2:3");
+    cx.simulate_keystrokes("enter");
+    let printed = |w: &Workbench, app: &gpui::App| {
+        let t = w.terminal.read(app);
+        t.panel.active_tab().and_then(|tab| tab.term.visible().position(|(_, r)| r.text().trim() == "gone.txt:1 a.txt:2:3"))
+    };
+    wait_until(cx, &wb, "output", |w, app| printed(w, app).is_some());
+    let spot = |cx: &mut VisualTestContext, col: f32| {
+        wb.read_with(cx, |w, app| {
+            let l = w.terminal.read(app).layout.unwrap();
+            l.origin + point(l.cell.width * (col + 0.5), l.cell.height * (printed(w, app).unwrap() as f32 + 0.5))
+        })
+    };
+    let at = spot(cx, 13.);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    wait_until(cx, &wb, "link found", |w, app| w.terminal.read(app).link.as_ref().is_some_and(|l| l.path.is_some()));
+    cx.simulate_click(at, Modifiers::default());
+    wait_until(cx, &wb, "file at its line", |w, _| w.state.doc().is_some_and(|d| d.doc.path.as_ref().is_some_and(|p| p.ends_with("a.txt")) && d.doc.model.line_col(d.doc.model.primary().head) == (1, 2)));
+    // no link without a file
+    let at = spot(cx, 2.);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    wb.read_with(cx, |w, app| assert!(w.terminal.read(app).link.as_ref().is_some_and(|l| l.path.is_none())));
+}
+
+#[gpui::test]
+fn the_panel_is_resized_and_shells_are_picked(cx: &mut TestAppContext) {
+    let (wb, cx, _dir, services) = setup(cx);
+    let shells = services.call_blocking("pty:info", vec![]).unwrap()["shells"].as_array().unwrap().clone();
+    let run = |cx: &mut VisualTestContext| cx.update(|window, cx| window.dispatch_action(Box::new(actions::NewTerminalWithShell), cx));
+    run(cx);
+    wait_until(cx, &wb, "shells listed", |w, app| w.tools.pick.read(app).labels().len() == shells.len());
+    let pick = wb.read_with(cx, |w, _| w.tools.pick.clone());
+    pick.update(cx, |p, cx| p.finish(true, cx));
+    wait_until(cx, &wb, "terminal created", |w, app| w.terminal.read(app).panel.tabs.len() == 1);
+
+    let height = |cx: &mut VisualTestContext| wb.read_with(cx, |w, app| w.terminal.read(app).height);
+    let (before, rows) = (height(cx), wb.read_with(cx, |w, app| w.terminal.read(app).layout.unwrap().rows));
+    let edge = cx.debug_bounds("terminal-edge").unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(edge - point(px(0.), px(90.)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(edge - point(px(0.), px(72.)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(edge - point(px(0.), px(72.)), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(height(cx), before + 72.);
+    wb.read_with(cx, |w, app| assert_eq!(w.terminal.read(app).layout.unwrap().rows, rows + 4, "the shell gets the new size"));
+    cx.simulate_mouse_move(edge, None, Modifiers::default());
+    assert_eq!(height(cx), before + 72., "the drag is over");
+}
+
+#[gpui::test]
+fn composed_text_is_shown_and_sent_once(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (wb, cx, dir, services) = setup(cx);
+    let (shell, folder) = (test_shell(&services), dir.to_string_lossy().into_owned());
+    wb.update(cx, |w, cx| w.terminal.update(cx, |t, cx| t.new_terminal(Some(folder), shell, cx)));
+    wait_until(cx, &wb, "terminal created", |w, app| w.terminal.read(app).panel.tabs.len() == 1);
+    let term = wb.read_with(cx, |w, _| w.terminal.clone());
+    cx.update(|window, cx| {
+        term.update(cx, |t, cx| {
+            t.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+            assert_eq!((t.marked.as_str(), t.marked_text_range(window, cx)), ("にほ", Some(0..2)));
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        term.update(cx, |t, cx| {
+            let enter = gpui::Keystroke::parse("enter").unwrap();
+            assert!(!t.on_keystroke(&enter, window, cx), "Enter belongs to the input method");
+            t.replace_text_in_range(None, "echo ok-1", window, cx);
+            assert_eq!((t.marked.as_str(), t.marked_text_range(window, cx)), ("", None));
+        })
+    });
+    wait_until(cx, &wb, "committed text", |w, app| screen(w, app).contains("echo ok-1") && !screen(w, app).contains('に'));
 }

@@ -54,8 +54,9 @@ fn shortcuts_page_and_leaving_the_screen(cx: &mut TestAppContext) {
     let (r, cx) = rig(cx, "native-settings-keys", json!({}), Mocks::new());
     cx.simulate_keystrokes("ctrl-k ctrl-s");
     r.wait(cx, "shortcuts", |w, _| w.features.settings.model.open && w.features.settings.model.page == Page::Shortcuts);
-    assert_eq!(super::shortcut_rows("command palette", false), [("View: Command Palette", "Ctrl+Shift+P".to_string())]);
-    assert!(super::shortcut_rows("", false).len() > 40);
+    let all = || crate::ui::actions::palette(false).into_iter().map(|(t, k, _)| (t, k)).collect::<Vec<_>>();
+    assert_eq!(super::shortcut_rows(all(), "command palette"), [("View: Command Palette…", "Ctrl+Shift+P".to_string())]);
+    assert!(super::shortcut_rows(all(), "").len() > 40);
     // a workbench shortcut still works from the search box, and Escape closes the screen
     cx.simulate_keystrokes("ctrl-shift-p");
     r.read(cx, |w, _| assert!(w.state.palette.open));

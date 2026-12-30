@@ -93,8 +93,37 @@ fn launch_configurations_and_start_arguments() {
     assert_eq!(preset_for("TypeScript"), "Node.js (js-debug)");
     assert_eq!(preset_for("Java"), "Java (jdtls + java-debug)");
     assert_eq!(preset_for("Plain Text"), "Python (debugpy)");
-    let file = launch_file_for("Python");
-    assert_eq!(tm_dap::config::parse_launch_json(&file).unwrap()[0]["type"], "python");
+    let all = templates("Rust", false);
+    assert!(all[0].0.contains("lldb") && all.len() > templates("Rust", true).len(), "the language's own comes first; presets leave out custom adapters");
+    let parse = |t: &str| tm_dap::config::parse_launch_json(t).unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let one = launch_file(&json!({ "name": "A", "type": "x", "request": "launch" }));
+    let two = add_config(&one, &json!({ "name": "B", "type": "x", "request": "launch", "args": [1] })).unwrap();
+    assert_eq!(parse(&two), ["A", "B"]);
+    assert_eq!(parse(&add_config("// mine\n{ \"configurations\": [\n] }", &json!({ "name": "C", "type": "x", "request": "launch" })).unwrap()), ["C"]);
+    assert_eq!(parse(&add_config("{ \"configurations\": [{\"name\": \"A\", \"type\": \"x\", \"request\": \"launch\"},] }", &json!({ "name": "D", "type": "x", "request": "attach" })).unwrap()), ["A", "D"]);
+    assert_eq!(add_config("{}", &json!({})), None);
+}
+
+#[test]
+fn the_expression_under_the_pointer() {
+    let at = |line: &str, col| expression_at(line, col).map(|r| line.chars().skip(r.start).take(r.len()).collect::<String>());
+    assert_eq!(at("x = a.b.c + 1", 4).as_deref(), Some("a"));
+    assert_eq!(at("x = a.b.c + 1", 6).as_deref(), Some("a.b"));
+    assert_eq!(at("x = a.b.c + 1", 9).as_deref(), Some("a.b.c"), "a caret just behind the name");
+    assert_eq!(at("p->next->v", 9).as_deref(), Some("p->next->v"));
+    assert_eq!(at("é.ß", 2).as_deref(), Some("é.ß"));
+    assert_eq!((at("x = 12", 5), at("a  +", 3), at("", 0), at(".x", 1).as_deref()), (None, None, None, Some("x")));
+}
+
+#[test]
+fn breakpoint_details_are_sent_and_described() {
+    let mut b = Breakpoints::default();
+    b.update("/a", Breakpoint { condition: Some("x > 1".into()), hit_condition: Some(">= 5".into()), ..Breakpoint::at(4) });
+    b.update("/a", Breakpoint { log_message: Some("x = {x}".into()), ..Breakpoint::at(2) });
+    assert_eq!(b.of("/a").iter().map(|x| (x.line, x.details())).collect::<Vec<_>>(), [(2, "logs x = {x}".to_string()), (4, "if x > 1 · hits >= 5".into())]);
+    assert_eq!(b.wire("/a")[1], json!({ "line": 4, "condition": "x > 1", "hitCondition": ">= 5" }));
+    b.update("/a", Breakpoint::at(4));
+    assert_eq!((b.of("/a").len(), b.of("/a")[1].details().as_str()), (2, ""));
 }
 
 #[test]

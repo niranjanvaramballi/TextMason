@@ -86,10 +86,11 @@ impl DialogView {
             .fields
             .iter()
             .map(|f| {
-                matches!(f.input, Input::Text | Input::Secret).then(|| {
+                matches!(f.input, Input::Text | Input::Area | Input::Secret).then(|| {
                     let e = cx.new(|cx| {
                         let mut t = TextField::new(None, theme, cx);
                         t.secret = f.input == Input::Secret;
+                        t.multiline = f.input == Input::Area;
                         t.placeholder = SharedString::from(f.placeholder.clone());
                         t.cols = 66;
                         t.set_text(&f.value, cx);
@@ -100,7 +101,7 @@ impl DialogView {
                         FieldEvent::Cancel => d.finish(false, cx),
                         FieldEvent::Next => d.step(true, cx),
                         FieldEvent::Previous => d.step(false, cx),
-                        FieldEvent::Changed | FieldEvent::Blur => {}
+                        FieldEvent::Changed | FieldEvent::Up | FieldEvent::Down | FieldEvent::Blur => {}
                     }));
                     e
                 })
@@ -165,7 +166,7 @@ impl DialogView {
             match f.input {
                 Input::Check => f.value = (f.value != "true").to_string(),
                 Input::Choice => f.value = step_choice(&f.options, &f.value, forward),
-                Input::Text | Input::Secret => {}
+                Input::Text | Input::Area | Input::Secret => {}
             }
         }
         cx.notify();
@@ -191,7 +192,7 @@ impl DialogView {
         let ring = if active { hex(t.accent) } else { hex(t.border) };
         let mut col = div().flex().flex_col().gap_1();
         match f.input {
-            Input::Text | Input::Secret => {
+            Input::Text | Input::Area | Input::Secret => {
                 col = col.child(div().text_size(px(12.)).text_color(hex(t.muted)).child(f.label.clone())).children(o.inputs[i].clone());
             }
             Input::Check => {

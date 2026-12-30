@@ -319,7 +319,6 @@ impl Workbench {
 
     pub fn open_remote(&mut self, conn: u64, path: String, cx: &mut Context<Self>) {
         let Some(url) = self.features.remote.model.conn(conn).map(|c| PathBuf::from(c.url(&path))) else { return };
-        self.scm.update(cx, |s, cx| s.close_diff(cx));
         self.features.settings.model.open = false;
         if let Some(i) = self.state.find_open_path(&url) {
             self.state.activate(i);

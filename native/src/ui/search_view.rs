@@ -160,7 +160,14 @@ impl Workbench {
 
     /// Open `path` (or switch to its tab) and select `len16` UTF-16 units at a 0-based line and UTF-16 column.
     pub fn open_at(&mut self, path: PathBuf, line: usize, col16: usize, len16: usize, cx: &mut Context<Self>) {
-        if let Some(i) = self.state.find_open_path(&path) {
+        // ---- Navigate Back, and files in the large file viewer (ui::navigate, ui::large_view)
+        self.remember_place();
+        if self.large_view_of(&path, cx) {
+            return self.open_large(path, Some(line as u64 + 1), cx);
+        }
+        // a document that was never saved goes by its title
+        let untitled = || self.state.docs.iter().position(|d| d.doc.path.is_none() && path.to_str() == Some(&d.doc.title()));
+        if let Some(i) = self.state.find_open_path(&path).or_else(untitled) {
             self.state.activate(i);
             self.select_at(line, col16, len16);
             cx.notify();

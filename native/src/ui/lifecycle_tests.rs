@@ -246,7 +246,7 @@ fn recovered_text_goes_into_a_clean_tab_of_its_file(cx: &mut TestAppContext) {
     let file = dir.join("a.txt");
     std::fs::write(&file, "one").unwrap();
     open(cx, &wb, &file);
-    let left = |text: &str| Recovered { id: "native-0-1".into(), path: Some(file.clone()), text: text.into(), encoding: "utf8".into(), bom: false, eol: "LF", disk: None };
+    let left = |text: &str| Recovered { id: "native-0-1".into(), path: Some(file.clone()), text: text.into(), encoding: "utf8".into(), bom: false, eol: "LF", disk: None, title: String::new() };
     wb.update(cx, |w, _| w.add_recovered(left("mine"), None));
     wb.read_with(cx, |w, _| assert_eq!((w.state.docs.len(), w.state.docs[0].doc.model.text(), w.state.docs[0].doc.is_dirty()), (1, "mine".to_string(), true)));
     wb.update(cx, |w, _| w.add_recovered(left("other"), None));

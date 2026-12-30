@@ -96,15 +96,23 @@ fn progress_events_track_running_operations() {
 #[test]
 fn commit_checks_and_discard_wording() {
     let mut m = ScmModel::default();
-    assert_eq!(m.commit_plan(false), Err("Type a commit message first.".into()));
+    assert_eq!(m.commit_plan(false, false), Err("Type a commit message first.".into()));
     m.message = EditorModel::new("  ");
-    assert_eq!(m.commit_plan(false), Err("Type a commit message first.".into()));
+    assert_eq!(m.commit_plan(false, false), Err("Type a commit message first.".into()));
     m.message = EditorModel::new("Fix it");
-    assert_eq!(m.commit_plan(false), Err("There are no changes to commit.".into()));
+    assert_eq!(m.commit_plan(false, false), Err("There are no changes to commit.".into()));
     m.status = parse_status(&json!({"files": [{"path": "a", "x": " ", "y": "M", "unstaged": true}]}));
-    assert_eq!(m.commit_plan(true), Ok(CommitPlan { message: "Fix it".into(), all: true, push: true }));
+    let plan = CommitPlan { message: "Fix it".into(), all: true, ask: true, amend: false, signoff: false };
+    assert_eq!(m.commit_plan(false, false), Ok(plan.clone()));
+    assert_eq!(m.commit_plan(true, false), Ok(CommitPlan { ask: false, ..plan }), "Commit All does not ask");
     m.status = parse_status(&status_json());
-    assert_eq!(m.commit_plan(false).map(|p| p.all), Ok(false));
+    assert_eq!(m.commit_plan(false, false).map(|p| (p.all, p.ask)), Ok((false, false)));
+    m.status = Status::default();
+    (m.message, m.signoff) = (EditorModel::default(), true);
+    assert_eq!(m.commit_plan(false, true), Ok(CommitPlan { message: String::new(), all: false, ask: false, amend: true, signoff: true }), "amending needs neither changes nor a message");
+    m.status = parse_status(&status_json());
+    m.apply_stashes(&json!([{"index": 0, "ref": "stash@{0}", "message": "WIP"}, {}]));
+    assert_eq!(m.stashes, [Stash { index: 0, name: "stash@{0}".into(), message: "WIP".into() }]);
     assert_eq!(m.paths(Group::Changes), ["src/a.rs", "gone.md"]);
     assert_eq!(ScmModel::discard_question(&["src/x/y.rs".into()]).0, "Discard changes in y.rs?");
     let (q, detail) = ScmModel::discard_question(&["a".into(), "b".into()]);
@@ -121,49 +129,15 @@ fn askpass_prompts_queue_mask_and_answer() {
     let p = m.prompt.as_mut().unwrap();
     assert_eq!(p.title, "Password for 'https://x@host':");
     p.input.type_text("s3cret");
-    assert!(p.is_secret());
-    assert_eq!(p.display_text(), "••••••");
-    assert_eq!(p.accept(), Some(Answer::Askpass { id: 1, answer: Some("s3cret".into()) }));
-    assert_eq!(p.cancel(), Some(Answer::Askpass { id: 1, answer: None }));
+    assert_eq!((p.id, p.secret, p.display_text().as_str()), (1, true, "••••••"));
     m.close_prompt();
     let p = m.prompt.as_mut().unwrap();
-    assert_eq!(p.kind, PromptKind::Askpass { id: 2, secret: false });
+    assert_eq!((p.id, p.secret), (2, false));
     p.input.type_text("me");
     assert_eq!(p.display_text(), "me");
     m.close_prompt();
     assert!(m.prompt.is_none(), "an event without an id opens nothing");
-    assert!(Prompt::askpass(&json!({"id": 5})).is_some_and(|p| p.is_secret() && p.title == "Git needs a password"));
-}
-
-#[test]
-fn branch_prompts_filter_and_accept() {
-    let branches = json!([
-        {"name": "main", "current": true, "remote": false},
-        {"name": "origin/feature", "current": false, "remote": true},
-        {"name": "feature-x", "current": false, "remote": false},
-        {"name": "dev", "current": false, "remote": false},
-        {"current": false}
-    ]);
-    let mut p = Prompt::switch_branch(&branches);
-    assert_eq!(p.items, ["feature-x", "dev", "origin/feature"]);
-    assert_eq!(p.accept(), Some(Answer::Checkout("feature-x".into())));
-    p.move_selection(false);
-    assert_eq!(p.accept(), Some(Answer::Checkout("origin/feature".into())));
-    p.move_selection(true);
-    assert_eq!(p.selected, 0);
-    p.input.type_text("dev");
-    p.refilter();
-    assert_eq!(p.accept(), Some(Answer::Checkout("dev".into())));
-    p.input = EditorModel::new("zzzz");
-    p.refilter();
-    assert_eq!(p.accept(), None);
-    assert_eq!(p.cancel(), None);
-    let mut c = Prompt::create_branch();
-    assert_eq!(c.accept(), None);
-    c.input.type_text(" topic ");
-    assert_eq!(c.accept(), Some(Answer::Create("topic".into())));
-    assert!(!c.is_secret());
-    assert!(Prompt::switch_branch(&json!(null)).items.is_empty());
+    assert!(Prompt::askpass(&json!({"id": 5})).is_some_and(|p| p.secret && p.title == "Git needs a password"));
 }
 
 #[test]

@@ -1,6 +1,5 @@
 //! The settings screen: search, groups with typed controls, the keyboard shortcut list and a button for the file
 //! itself. It takes the editor's place while it is open. The view-model is [`crate::settings`].
-use super::actions;
 use super::editor_element::hex;
 use super::features::{action_button, note};
 use super::text_field::{FieldEvent, TextField};
@@ -49,7 +48,6 @@ impl SettingsUi {
 
 impl Workbench {
     pub fn show_settings(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.scm.update(cx, |s, cx| s.close_diff(cx));
         let focus = self.focus_handle.clone();
         let theme = self.state.theme;
         let ui = &mut self.features.settings;
@@ -58,7 +56,7 @@ impl Workbench {
         ui.over = self.state.doc().map(|d| d.id);
         ui.search.update(cx, |s, cx| s.focus_soon(cx));
         if ui.inputs.is_empty() {
-            for s in SETTINGS.iter().filter(|s| matches!(s.control, Control::Number(..) | Control::Text | Control::List)) {
+            for s in SETTINGS.iter().filter(|s| matches!(s.control, Control::Number(..) | Control::Text | Control::List | Control::Columns)) {
                 let back = focus.clone();
                 let field = cx.new(|cx| {
                     let mut f = TextField::new(Some(back), theme, cx);
@@ -88,6 +86,7 @@ impl Workbench {
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.features.settings.model.open {
+            self.end_capture();
             self.features.settings.model.open = false;
             self.features.dialog.update(cx, |d, cx| d.return_focus(cx));
             cx.notify();
@@ -208,12 +207,14 @@ impl Workbench {
     pub(super) fn settings_sync(&mut self, t: Theme, window: &mut Window, cx: &mut Context<Self>) {
         self.watch_settings_file(cx);
         let active = self.state.doc().map(|d| d.id);
-        let ui = &mut self.features.settings;
-        if !ui.model.open {
-            return;
+        if !self.features.settings.model.open {
+            // the screen can be closed by opening a file; the keyboard must not stay with it
+            return self.end_capture();
         }
+        let ui = &mut self.features.settings;
         if ui.over != active {
             ui.model.open = false;
+            self.end_capture();
             return;
         }
         for f in ui.inputs.values().chain(std::iter::once(&ui.search)) {
@@ -272,9 +273,43 @@ impl Workbench {
                     list = list.child(div().pt_2().text_size(px(15.)).font_weight(gpui::FontWeight::BOLD).child(group)).children(items.into_iter().map(|s| self.setting_row(s, t, cx)));
                 }
             }
-            Page::Shortcuts => list = list.children(shortcut_rows(&query, cfg!(target_os = "macos")).into_iter().map(|(title, keys)| {
-                div().flex().justify_between().max_w(px(640.)).child(title).child(div().text_color(hex(t.muted)).child(keys))
-            })),
+            Page::Shortcuts => {
+                // ---- shortcuts of the user's own (ui::stores)
+                let mac = cfg!(target_os = "macos");
+                let standard = crate::keymap::effective(&Value::Null, mac);
+                let own = crate::keymap::effective(&self.ed.stores.keys, mac);
+                let changed = |title: &str| standard.iter().zip(&own).any(|(a, b)| a.0 == title && a.1 != b.1);
+                list = list
+                    .child(div().flex().items_center().gap_2().child(note("Click a command to give it another shortcut.", t.muted)).child(action_button("shortcuts-json", "Open keybindings.json", false, t).on_click(cx.listener(|this, _, _, cx| {
+                        this.features.settings.model.open = false;
+                        this.open_store_file("keybindings", cx);
+                    }))))
+                    .children(shortcut_rows(self.shortcuts(), &query).into_iter().map(|(title, keys)| {
+                        let pressed = self.ed.stores.capture.as_ref().filter(|c| c.0 == title).map(|c| if c.1.is_empty() { "Press the new keys …".to_string() } else { format!("{} — Enter to use, Escape to cancel", c.1.iter().map(|k| super::actions::pretty_key(k, mac)).collect::<Vec<_>>().join(" ")) });
+                        div()
+                            .id(title)
+                            .debug_selector(|| format!("shortcut-{title}"))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .max_w(px(760.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(hex(t.hover)))
+                            .child(title)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().text_color(hex(if pressed.is_some() { t.accent } else { t.muted })).child(pressed.unwrap_or(keys)))
+                                    .when(changed(title), |d| d.child(action_button(format!("shortcut-reset-{title}"), "Reset", false, t).on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.reset_shortcut(title, cx);
+                                    })))),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.capture_shortcut(title, cx)))
+                    }));
+            }
         }
         Some(div().flex_1().min_h_0().flex().flex_col().bg(hex(t.bg)).child(header).child(list))
     }
@@ -299,7 +334,7 @@ impl Workbench {
                     }))
                     .into_any_element()
             }
-            Control::Number(..) | Control::Text | Control::List => div().w(px(360.)).children(ui.inputs.get(s.key).cloned()).into_any_element(),
+            Control::Number(..) | Control::Text | Control::List | Control::Columns => div().w(px(360.)).children(ui.inputs.get(s.key).cloned()).into_any_element(),
         };
         let head = div()
             .flex()
@@ -326,9 +361,9 @@ fn reset(s: &Setting, t: &Theme) -> Stateful<Div> {
     action_button(format!("reset-{}", s.key), "Reset", false, t)
 }
 
-/// (command, keys) of every command with a shortcut, filtered by the search.
-pub fn shortcut_rows(query: &str, mac: bool) -> Vec<(&'static str, String)> {
-    actions::palette(mac).into_iter().filter(|(title, keys, _)| !keys.is_empty() && contains_words(&format!("{title} {keys}"), query)).map(|(title, keys, _)| (title, keys)).collect()
+/// (command, keys) of the commands the search finds; without one, of those that have keys.
+pub fn shortcut_rows(all: Vec<(&'static str, String)>, query: &str) -> Vec<(&'static str, String)> {
+    all.into_iter().filter(|(title, keys)| if query.trim().is_empty() { !keys.is_empty() } else { contains_words(&format!("{title} {keys}"), query) }).collect()
 }
 
 #[cfg(all(test, feature = "test-support"))]

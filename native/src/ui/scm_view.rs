@@ -1,23 +1,20 @@
-//! Source Control: the side bar view (branch, commit box, the Staged / Changes / Untracked / Conflicts groups), the
-//! diff view drawn from `similar` rows, and the prompt overlay (credentials, branch switch and create). The
-//! view-model is [`crate::scm::model::ScmModel`]; this file renders it and runs the `git:*` calls.
-use super::actions;
-use super::editor_element::{hex, mono_font};
+//! Source Control: the side bar view (branch, commit box, the Staged / Changes / Untracked / Conflicts groups,
+//! stashes) and the credentials prompt. The view-model is [`crate::scm::model::ScmModel`]; this file renders it and
+//! runs commits, staging and discarding. Everything else Git can do is in [`super::git_view`].
+use super::editor_element::hex;
 use super::text_input::{apply_field_key, chars_to_utf16, field_keys, replace_in_field, text_box, FieldKey, FocusInput};
-use super::workbench::{load_document, Workbench};
-use crate::scm::diff::{self, Diff, Kind};
-use crate::scm::model::{Answer, FileEntry, Group, Prompt, Repo, ScmModel};
+use super::workbench::Workbench;
+use crate::scm::model::{FileEntry, Group, Prompt, Repo, ScmModel, Stash};
 use crate::services::Services;
 use crate::state::{EditCmd, SideView};
 use crate::theme::Theme;
 use gpui::prelude::*;
 use gpui::{
-    div, px, uniform_list, AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, PathPromptOptions, Pixels, PromptLevel, SharedString, Stateful,
-    Subscription, UTF16Selection, WeakEntity, Window,
+    div, px, AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, PathPromptOptions, Pixels, PromptLevel, SharedString, Stateful,
+    Subscription, Task, UTF16Selection, WeakEntity, Window,
 };
 use serde_json::{json, Value};
 use std::ops::Range;
-use std::path::PathBuf;
 
 pub struct ScmPanel {
     pub services: Services,
@@ -25,7 +22,7 @@ pub struct ScmPanel {
     pub theme: Theme,
     pub message_focus: FocusHandle,
     workbench_focus: FocusHandle,
-    pub diff: Option<Entity<DiffView>>,
+    workbench: WeakEntity<Workbench>,
     pub prompt_view: Entity<PromptView>,
     /// A short note after an operation ("Committed.", "Pushed.").
     pub notice: Option<String>,
@@ -36,7 +33,7 @@ pub struct ScmPanel {
 const COMMIT_BOX: &str = "ScmCommitBox";
 
 impl ScmPanel {
-    pub fn new(services: Services, workbench_focus: FocusHandle, theme: Theme, cx: &mut Context<Self>) -> Self {
+    pub fn new(services: Services, workbench: WeakEntity<Workbench>, workbench_focus: FocusHandle, theme: Theme, cx: &mut Context<Self>) -> Self {
         let me = cx.entity().downgrade();
         let wf = workbench_focus.clone();
         let prompt_view = cx.new(|cx| PromptView::new(me, wf, cx));
@@ -46,31 +43,29 @@ impl ScmPanel {
                 window.focus(&back, cx);
             }
         });
-        Self { services, model: ScmModel::default(), theme, message_focus: cx.focus_handle(), workbench_focus, diff: None, prompt_view, notice: None, activation: None, _intercept: intercept }
+        Self { services, model: ScmModel::default(), theme, message_focus: cx.focus_handle(), workbench_focus, workbench, prompt_view, notice: None, activation: None, _intercept: intercept }
     }
 
     pub fn set_folder(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
         if self.model.set_folder(folder) {
-            self.diff = None;
             self.refresh(cx);
         }
     }
 
-    /// Ask Git again: the repository root for the open folder, then its status.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self.model.folder.clone() else {
-            cx.notify();
-            return;
-        };
+    /// Ask Git again: the repository root for the open folder, its status and its stashes. `None` without a folder.
+    pub fn load(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        cx.notify();
+        let folder = self.model.folder.clone()?;
         self.model.generation += 1;
         let generation = self.model.generation;
         let svc = self.services.clone();
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |this, cx| {
             let root = svc.call("git:root", vec![json!(folder)]).await;
-            let status = match &root {
-                Ok(Value::String(r)) => Some(svc.call("git:status", vec![json!(r)]).await),
-                _ => None,
-            };
+            let (mut status, mut stashes) = (None, Value::Null);
+            if let Ok(Value::String(r)) = &root {
+                status = Some(svc.call("git:status", vec![json!(r)]).await);
+                stashes = svc.call("git:op", vec![json!("stashList"), json!(r)]).await.unwrap_or(Value::Null);
+            }
             let _ = this.update(cx, |s, cx| {
                 if s.model.generation != generation {
                     return;
@@ -78,12 +73,23 @@ impl ScmPanel {
                 s.model.apply_root(&root);
                 if let Some(st) = &status {
                     s.model.apply_status(st);
+                    s.model.apply_stashes(&stashes);
                 }
                 cx.notify();
             });
-        })
-        .detach();
-        cx.notify();
+        }))
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.load(cx).into_iter().for_each(Task::detach);
+    }
+
+    /// Run a command of the workbench, once this view is not being updated any more.
+    fn tell(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Workbench, &mut Context<Workbench>) + 'static) {
+        let wb = self.workbench.clone();
+        cx.defer(move |cx| {
+            let _ = wb.update(cx, f);
+        });
     }
 
     /// Refresh when the window comes back to the front (files may have changed outside).
@@ -133,7 +139,7 @@ impl ScmPanel {
             Ok(v) if v["conflict"].as_bool() == Some(true) => self.model.error = Some("Conflicts: resolve each file, stage it, then commit.".into()),
             Ok(v) if v["ok"].as_bool() == Some(false) => self.model.error = Some(v["output"].as_str().unwrap_or("Git failed").to_string()),
             Ok(_) => self.notice = Some(done.to_string()),
-            Err(e) => self.model.error = Some(e),
+            Err(e) => self.model.error = Some(crate::scm::refs::clean_error(&e)),
         }
     }
 
@@ -169,9 +175,9 @@ impl ScmPanel {
         .detach();
     }
 
-    /// Commit (and push). With nothing staged, asks before staging everything, like the web UI.
-    pub fn commit(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = match self.model.commit_plan(push) {
+    /// Commit (and push). With nothing staged, asks before staging everything.
+    pub fn commit(&mut self, what: Commit, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = match self.model.commit_plan(what.all, what.amend) {
             Ok(p) => p,
             Err(e) => {
                 self.model.error = Some(e);
@@ -179,7 +185,7 @@ impl ScmPanel {
                 return;
             }
         };
-        let ask = plan.all.then(|| window.prompt(PromptLevel::Info, "There are no staged changes. Stage all changes (including new files) and commit them?", None, &["Stage All and Commit", "Cancel"], cx));
+        let ask = plan.ask.then(|| window.prompt(PromptLevel::Info, "There are no staged changes. Stage all changes (including new files) and commit them?", None, &["Stage All and Commit", "Cancel"], cx));
         let Some(root) = self.model.root.clone() else { return };
         let svc = self.services.clone();
         cx.spawn(async move |this, cx| {
@@ -188,13 +194,15 @@ impl ScmPanel {
                     return;
                 }
             }
-            let r = svc.call("git:op", vec![json!("commit"), json!(root), json!({ "message": plan.message, "all": plan.all })]).await;
+            let options = json!({ "message": plan.message, "all": plan.all, "amend": plan.amend, "signoff": plan.signoff });
+            let r = svc.call("git:op", vec![json!("commit"), json!(root), options]).await;
             let committed = r.as_ref().is_ok_and(|v| v["ok"].as_bool() != Some(false));
             let _ = this.update(cx, |s, cx| {
-                s.after_op(r, "Committed.");
+                s.after_op(r, if plan.amend { "Commit amended." } else { "Committed." });
                 if committed {
                     s.model.message = Default::default();
-                    if plan.push {
+                    s.model.amend = false;
+                    if what.push {
                         s.op("push", vec![json!({})], "Committed and pushed.", cx);
                         return;
                     }
@@ -205,43 +213,10 @@ impl ScmPanel {
         .detach();
     }
 
-    pub fn open_switch_branch(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.model.root.clone() else { return };
-        let svc = self.services.clone();
-        cx.spawn(async move |this, cx| {
-            let r = svc.call("git:branches", vec![json!(root)]).await;
-            let _ = this.update(cx, |s, cx| {
-                match r {
-                    Ok(v) => s.show_prompt(Prompt::switch_branch(&v), cx),
-                    Err(e) => s.model.error = Some(e),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn open_create_branch(&mut self, cx: &mut Context<Self>) {
-        if self.model.root.is_some() {
-            self.show_prompt(Prompt::create_branch(), cx);
-        }
-    }
-
-    fn show_prompt(&mut self, p: Prompt, cx: &mut Context<Self>) {
-        if self.model.prompt.is_none() {
-            self.model.prompt = Some(p);
-            self.prompt_view.update(cx, |v, _| v.needs_focus = true);
-            cx.notify();
-        }
-    }
-
-    /// The prompt was answered (or cancelled with `None`).
-    pub fn answer(&mut self, a: Option<Answer>, cx: &mut Context<Self>) {
-        match a {
-            Some(Answer::Askpass { id, answer }) => drop(self.services.call("git:askpassReply", vec![json!(id), answer.map_or(Value::Null, Value::String)])),
-            Some(Answer::Checkout(b)) => self.op("checkout", vec![json!(b)], "Switched branch.", cx),
-            Some(Answer::Create(n)) => self.op("branchCreate", vec![json!(n), Value::Null, json!({ "checkout": true })], "Branch created.", cx),
-            None => {}
+    /// The credentials prompt was answered, or cancelled with `None`: Git then fails the operation.
+    pub fn answer(&mut self, answer: Option<String>, cx: &mut Context<Self>) {
+        if let Some(p) = &self.model.prompt {
+            drop(self.services.call("git:askpassReply", vec![json!(p.id), answer.map_or(Value::Null, Value::String)]));
         }
         self.model.close_prompt();
         if self.model.prompt.is_some() {
@@ -278,46 +253,6 @@ impl ScmPanel {
         .detach();
     }
 
-    /// Open the diff of a file against HEAD: the index for staged files, the working copy otherwise.
-    pub fn open_diff(&mut self, group: Group, rel: String, cx: &mut Context<Self>) {
-        let Some(root) = self.model.root.clone() else { return };
-        let Some(abs) = self.model.abs(&rel) else { return };
-        self.model.selected = Some((group, rel.clone()));
-        let svc = self.services.clone();
-        let me = cx.entity().downgrade();
-        cx.spawn(async move |this, cx| {
-            let head = svc.call("git:show", vec![json!(root), json!("HEAD"), json!(abs)]).await;
-            let right = if group == Group::Staged {
-                svc.call("git:show", vec![json!(root), Value::Null, json!(abs), json!(0)]).await.map(|v| v.as_str().unwrap_or("").to_string())
-            } else {
-                load_document(&svc, PathBuf::from(&abs)).await.map(|d| d.model.text())
-            };
-            let _ = this.update(cx, |s, cx| {
-                match (head, right) {
-                    (Ok(old), Ok(new)) => {
-                        let is_new = old.is_null();
-                        let d = diff::compute(old.as_str().unwrap_or(""), &new);
-                        let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
-                        let left = format!("{rel} @ HEAD{}", if is_new { " (new file)" } else { "" });
-                        let right = format!("{rel} ({})", if group == Group::Staged { "staged" } else { "working copy" });
-                        let title = format!("{name} (HEAD) ↔ {}", if group == Group::Staged { "staged" } else { "working" });
-                        let theme = s.theme;
-                        s.diff = Some(cx.new(|cx| DiffView::new(me, title, left, right, d, theme, cx)));
-                    }
-                    (Err(e), _) | (_, Err(e)) => s.model.error = Some(e),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn close_diff(&mut self, cx: &mut Context<Self>) {
-        if self.diff.take().is_some() {
-            cx.notify();
-        }
-    }
-
     fn message_key(&mut self, key: FieldKey, window: &mut Window, cx: &mut Context<Self>) {
         if key == FieldKey::Edit(EditCmd::Escape) {
             window.focus(&self.workbench_focus, cx);
@@ -350,7 +285,14 @@ impl ScmPanel {
             })).into_any_element()),
             Group::Changes | Group::Untracked | Group::Conflicts => {
                 let d = path.clone();
-                if group != Group::Conflicts {
+                if group == Group::Conflicts {
+                    let r = path.clone();
+                    actions.push(act("scm-resolve", "⇄").on_click(cx.listener(move |s, _, _, cx| {
+                        cx.stop_propagation();
+                        let rel = r.clone();
+                        s.tell(cx, move |w, cx| w.git_resolve_conflict(Some(rel), cx));
+                    })).into_any_element());
+                } else {
                     actions.push(act("scm-discard", "↺").on_click(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
                         s.discard(vec![d.clone()], w, cx);
@@ -378,7 +320,12 @@ impl ScmPanel {
             .child(div().flex_1().min_w_0().flex().gap_2().overflow_hidden().child(SharedString::from(f.name().to_string())).child(div().text_size(px(11.)).text_color(hex(t.muted)).child(SharedString::from(f.dir().to_string()))))
             .children(actions)
             .child(div().w(px(14.)).text_color(hex(code_color)).text_size(px(12.)).child(f.code.to_string()))
-            .on_click(cx.listener(move |s, _, _, cx| s.open_diff(group, path.clone(), cx)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.model.selected = Some((group, path.clone()));
+                let rel = path.clone();
+                s.tell(cx, move |w, cx| w.git_open_change(group, rel, cx));
+                cx.notify();
+            }))
     }
 
     fn group(&self, g: Group, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
@@ -397,6 +344,78 @@ impl ScmPanel {
     }
 }
 
+impl ScmPanel {
+    /// A button that runs a workbench command.
+    fn command(&self, id: &'static str, label: impl Into<SharedString>, run: fn(&mut Workbench, &mut Context<Workbench>), cx: &mut Context<Self>) -> Stateful<Div> {
+        small_button(id, label, &self.theme).on_click(cx.listener(move |s, _, _, cx| s.tell(cx, run)))
+    }
+
+    fn check(&self, id: &'static str, label: &'static str, on: bool, change: fn(&mut ScmModel), cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(12.))
+            .cursor_pointer()
+            .child(div().size(px(13.)).flex().items_center().justify_center().rounded_sm().border_1().border_color(hex(t.border)).bg(hex(t.input_bg)).text_size(px(10.)).child(if on { "✓" } else { "" }))
+            .child(label)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                change(&mut s.model);
+                cx.notify();
+            }))
+    }
+
+    fn stash_rows(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let stashes = &self.model.stashes;
+        if stashes.is_empty() {
+            return None;
+        }
+        let row = |s: &Stash, cx: &mut Context<Self>| {
+            let i = s.index;
+            let act = |id: &'static str, label: &'static str| div().id((id, i as usize)).w(px(18.)).h(px(18.)).flex().items_center().justify_center().rounded_sm().text_color(hex(t.muted)).hover(|d| d.bg(hex(t.hover))).child(label);
+            div()
+                .id(("scm-stash", i as usize))
+                .h(px(22.))
+                .pl_4()
+                .pr_1()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(13.))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(|d| d.bg(hex(t.hover)))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(s.message.clone()))
+                .child(act("stash-apply", "↥").on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.tell(cx, move |w, cx| w.git_stash_apply(Some(i), false, cx));
+                })))
+                .child(act("stash-pop", "⇡").on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.tell(cx, move |w, cx| w.git_stash_apply(Some(i), true, cx));
+                })))
+                .child(act("stash-drop", "✕").on_click(cx.listener(move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.tell(cx, move |w, cx| w.git_stash_drop(Some(i), cx));
+                })))
+                .on_click(cx.listener(move |s, _, _, cx| s.tell(cx, move |w, cx| w.git_stash_show(Some(i), cx))))
+        };
+        let rows: Vec<_> = stashes.iter().map(|s| row(s, cx)).collect();
+        let header = div().h(px(24.)).px_2().flex().items_center().text_size(px(11.)).font_weight(gpui::FontWeight::BOLD).child(format!("STASHES ({})", stashes.len()));
+        Some(div().flex().flex_col().child(header).children(rows))
+    }
+}
+
+/// How to commit; the check boxes of the view add to it.
+#[derive(Clone, Copy, Default)]
+pub struct Commit {
+    pub push: bool,
+    pub all: bool,
+    pub amend: bool,
+}
+
 fn group_id(g: Group) -> &'static str {
     match g {
         Group::Conflicts => "scm-conflict",
@@ -406,7 +425,7 @@ fn group_id(g: Group) -> &'static str {
     }
 }
 
-fn small_button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
+fn small_button(id: &'static str, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -422,7 +441,7 @@ fn small_button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Di
         .border_color(hex(t.border))
         .cursor_pointer()
         .hover(|s| s.bg(hex(t.hover)))
-        .child(label)
+        .child(label.into())
 }
 
 impl Render for ScmPanel {
@@ -442,12 +461,24 @@ impl Render for ScmPanel {
         let note = |text: String, color: u32| div().px_3().py_1().text_size(px(12.)).text_color(hex(color)).child(text);
         let mut body = div().id("scm-body").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
         match self.model.repo() {
-            Repo::NoFolder => body = body.child(note("Open a folder that is a Git repository.".into(), t.muted)),
+            Repo::NoFolder => {
+                let clone = self.command("scm-clone", "Clone…", Workbench::git_clone, cx);
+                body = body.child(note("Open a folder that is a Git repository.".into(), t.muted)).child(div().px_3().flex().child(clone));
+            }
             Repo::Loading => body = body.child(note("Loading…".into(), t.muted)),
             Repo::NotRepo => {
                 body = body
                     .child(note("The open folder is not a Git repository.".into(), t.muted))
-                    .child(div().px_3().child(small_button("scm-check", "Check Again", &t).on_click(cx.listener(|s, _, _, cx| s.refresh(cx)))))
+                    .child(
+                        div()
+                            .px_3()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(small_button("scm-check", "Check Again", &t).on_click(cx.listener(|s, _, _, cx| s.refresh(cx))))
+                            .child(self.command("scm-init", "Initialize Repository…", Workbench::git_init, cx))
+                            .child(self.command("scm-clone", "Clone…", Workbench::git_clone, cx)),
+                    )
             }
             Repo::NoGit(msg) => {
                 body = body.child(note(msg, t.error)).child(
@@ -469,10 +500,18 @@ impl Render for ScmPanel {
                     .justify_between()
                     .text_size(px(12.))
                     .child(div().font_weight(gpui::FontWeight::BOLD).child(format!("⎇ {}", st.branch)))
-                    .child(div().text_color(hex(t.muted)).child(st.sync_label()));
+                    .child(self.command("scm-sync", st.sync_label(), Workbench::git_sync, cx));
                 body = body.child(branch);
                 if let Some(state) = &st.state {
-                    body = body.child(note(format!("{state} in progress"), t.accent));
+                    body = body.child(note(format!("{state} in progress"), t.accent)).child(
+                        div()
+                            .px_3()
+                            .flex()
+                            .gap_1()
+                            .child(self.command("scm-continue", "Continue", |w, cx| w.git_sequencer("continue", cx), cx))
+                            .when(state != "merge", |d| d.child(self.command("scm-skip", "Skip", |w, cx| w.git_sequencer("skip", cx), cx)))
+                            .child(self.command("scm-abort", "Abort", |w, cx| w.git_sequencer("abort", cx), cx)),
+                    );
                 }
                 let focused = self.message_focus.is_focused(window);
                 let mac = cfg!(target_os = "macos");
@@ -492,7 +531,7 @@ impl Render for ScmPanel {
                             let m = e.keystroke.modifiers;
                             if e.keystroke.key == "enter" && (m.control || m.platform) {
                                 cx.stop_propagation();
-                                s.commit(false, w, cx);
+                                s.commit(Commit::default(), w, cx);
                             }
                         })),
                     cx,
@@ -501,11 +540,19 @@ impl Render for ScmPanel {
                 body = body.child(div().px_3().py_1().child(message)).child(
                     div()
                         .px_3()
+                        .pb_1()
+                        .flex()
+                        .gap_3()
+                        .child(self.check("scm-amend", "Amend", self.model.amend, |m| m.amend = !m.amend, cx))
+                        .child(self.check("scm-signoff", "Sign-off", self.model.signoff, |m| m.signoff = !m.signoff, cx)),
+                ).child(
+                    div()
+                        .px_3()
                         .flex()
                         .gap_1()
                         .flex_wrap()
-                        .child(small_button("scm-commit", "Commit", &t).on_click(cx.listener(|s, _, w, cx| s.commit(false, w, cx))))
-                        .child(small_button("scm-commit-push", "Commit & Push", &t).on_click(cx.listener(|s, _, w, cx| s.commit(true, w, cx)))),
+                        .child(small_button("scm-commit", if self.model.amend { "Amend" } else { "Commit" }, &t).on_click(cx.listener(|s, _, w, cx| s.commit(Commit::default(), w, cx))))
+                        .child(small_button("scm-commit-push", "Commit & Push", &t).on_click(cx.listener(|s, _, w, cx| s.commit(Commit { push: true, ..Default::default() }, w, cx)))),
                 );
                 body = body.child(
                     div()
@@ -514,14 +561,21 @@ impl Render for ScmPanel {
                         .flex()
                         .gap_1()
                         .flex_wrap()
-                        .child(small_button("scm-pull", "Pull", &t).on_click(cx.listener(|s, _, _, cx| s.op("pull", vec![json!({})], "Pulled.", cx))))
-                        .child(small_button("scm-push", "Push", &t).on_click(cx.listener(|s, _, _, cx| s.op("push", vec![json!({})], "Pushed.", cx))))
-                        .child(small_button("scm-fetch", "Fetch", &t).on_click(cx.listener(|s, _, _, cx| s.op("fetch", vec![json!({})], "Fetched.", cx))))
-                        .child(small_button("scm-branch", "Branch…", &t).on_click(cx.listener(|s, _, _, cx| s.open_switch_branch(cx))))
-                        .child(small_button("scm-new-branch", "New Branch…", &t).on_click(cx.listener(|s, _, _, cx| s.open_create_branch(cx)))),
+                        .child(self.command("scm-pull", "Pull", |w, cx| w.git_pull(false, cx), cx))
+                        .child(self.command("scm-push", "Push", |w, cx| w.git_push(false, cx), cx))
+                        .child(self.command("scm-fetch", "Fetch", |w, cx| w.git_fetch(false, cx), cx))
+                        .child(self.command("scm-branch", "Branches…", |w, cx| w.git_checkout(None, cx), cx))
+                        .child(self.command("scm-new-branch", "New Branch…", |w, cx| w.git_new_branch(None, false, cx), cx))
+                        .child(self.command("scm-history", "History", Workbench::git_show_graph, cx))
+                        .child(self.command("scm-more", "More…", Workbench::git_more, cx)),
                 );
                 if let Some(p) = self.model.progress_label() {
-                    body = body.child(note(p, t.accent));
+                    let cancel = small_button("scm-cancel", "Cancel", &t).on_click(cx.listener(|s, _, _, _| {
+                        if let Some(op) = s.model.progress.keys().next_back() {
+                            drop(s.services.call("git:cancel", vec![json!(op)]));
+                        }
+                    }));
+                    body = body.child(note(p, t.accent)).child(div().px_3().flex().child(cancel));
                 }
                 if let Some(e) = &self.model.error {
                     body = body.child(note(e.clone(), t.error));
@@ -533,6 +587,7 @@ impl Render for ScmPanel {
                         body = body.child(section);
                     }
                 }
+                body = body.children(self.stash_rows(&t, cx));
                 if self.model.status.is_clean() {
                     body = body.child(note("No changes. The working tree is clean.".into(), t.muted));
                 }
@@ -607,13 +662,9 @@ impl PromptView {
 
     fn finish(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(scm) = self.scm.upgrade() else { return };
-        let answer = scm.read(cx).model.prompt.as_ref().map(|p| if accept { p.accept() } else { p.cancel() });
-        // Enter with nothing to accept (no matching branch) keeps the prompt open
-        if accept && answer == Some(None) {
-            return;
-        }
         let more = scm.update(cx, |s, cx| {
-            s.answer(answer.flatten(), cx);
+            let text = s.model.prompt.as_ref().map(|p| p.input.text()).filter(|_| accept);
+            s.answer(text, cx);
             s.model.prompt.is_some()
         });
         if !more {
@@ -626,18 +677,9 @@ impl PromptView {
         match key {
             FieldKey::Edit(EditCmd::Enter | EditCmd::ShiftEnter) => self.finish(true, window, cx),
             FieldKey::Edit(EditCmd::Escape) => self.finish(false, window, cx),
-            FieldKey::Edit(EditCmd::Move(crate::editor::Motion::Up, _)) => {
-                self.with_prompt(cx, |p, _| p.move_selection(false));
-            }
-            FieldKey::Edit(EditCmd::Move(crate::editor::Motion::Down, _)) => {
-                self.with_prompt(cx, |p, _| p.move_selection(true));
-            }
-            FieldKey::Copy | FieldKey::Cut if self.scm.upgrade().is_some_and(|s| s.read(cx).model.prompt.as_ref().is_some_and(Prompt::is_secret)) => {}
+            FieldKey::Copy | FieldKey::Cut if self.scm.upgrade().is_some_and(|s| s.read(cx).model.prompt.as_ref().is_some_and(|p| p.secret)) => {}
             other => {
-                self.with_prompt(cx, |p, cx| {
-                    apply_field_key(&mut p.input, other, false, cx);
-                    p.refilter();
-                });
+                self.with_prompt(cx, |p, cx| apply_field_key(&mut p.input, other, false, cx));
             }
         }
     }
@@ -656,37 +698,13 @@ impl Render for PromptView {
         let s = scm.read(cx);
         let t = s.theme;
         let Some(p) = s.model.prompt.as_ref() else { return div() };
-        let placeholder = match p.kind {
-            crate::scm::model::PromptKind::SwitchBranch => "Type to filter branches",
-            crate::scm::model::PromptKind::CreateBranch => "Branch name",
-            crate::scm::model::PromptKind::Askpass { .. } => "",
-        };
-        let field = text_box(&p.input, Some(&p.display_text()), focused, placeholder, &t);
+        let field = text_box(&p.input, Some(&p.display_text()), focused, "", &t);
         let title = p.title.clone();
-        let picks: Vec<String> = p.shown.iter().take(12).map(|&i| p.items[i].clone()).collect();
-        let selected = p.selected;
-        let list_empty = matches!(p.kind, crate::scm::model::PromptKind::SwitchBranch) && p.shown.is_empty();
         if self.needs_focus {
             self.needs_focus = false;
             let fh = self.focus_handle.clone();
             window.defer(cx, move |w, cx| w.focus(&fh, cx));
         }
-        let rows = picks.into_iter().enumerate().map(|(k, name)| {
-            div()
-                .id(("scm-pick", k))
-                .h(px(24.))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_sm()
-                .when(k == selected, |d| d.bg(hex(t.selection)))
-                .hover(|d| d.bg(hex(t.hover)))
-                .child(SharedString::from(name))
-                .on_click(cx.listener(move |v, _, w, cx| {
-                    v.with_prompt(cx, |p, _| p.selected = k);
-                    v.finish(true, w, cx);
-                }))
-        });
         let panel = field_keys(
             div()
                 .id("scm-prompt")
@@ -706,8 +724,7 @@ impl Render for PromptView {
                 .text_color(hex(t.fg))
                 .child(div().text_size(px(12.)).text_color(hex(t.muted)).child(SharedString::from(title)))
                 .child(field)
-                .children(rows)
-                .when(list_empty, |d| d.child(div().px_2().text_color(hex(t.muted)).child("No matching branches")))
+                .child(div().text_size(px(11.)).text_color(hex(t.muted)).child("TextMason passes this to Git once and does not store it. Your Git credential helper may remember it."))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             cx,
             Self::key,
@@ -743,10 +760,7 @@ impl gpui::EntityInputHandler for PromptView {
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
-        self.with_prompt(cx, move |p, _| {
-            replace_in_field(&mut p.input, range, &text, false);
-            p.refilter();
-        });
+        self.with_prompt(cx, move |p, _| replace_in_field(&mut p.input, range, &text, false));
     }
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: Option<Range<usize>>, w: &mut Window, cx: &mut Context<Self>) {
         self.replace_text_in_range(range, text, w, cx);
@@ -756,170 +770,6 @@ impl gpui::EntityInputHandler for PromptView {
     }
     fn character_index_for_point(&mut self, _: gpui::Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
         None
-    }
-}
-
-// ---- diff view
-
-const ROW_HEIGHT: f32 = 19.0;
-
-pub struct DiffView {
-    scm: WeakEntity<ScmPanel>,
-    pub title: String,
-    pub left_name: String,
-    pub right_name: String,
-    pub diff: Diff,
-    pub inline: bool,
-    theme: Theme,
-    pub focus_handle: FocusHandle,
-    focus_pending: bool,
-}
-
-impl DiffView {
-    pub fn new(scm: WeakEntity<ScmPanel>, title: String, left_name: String, right_name: String, diff: Diff, theme: Theme, cx: &mut Context<Self>) -> Self {
-        Self { scm, title, left_name, right_name, diff, inline: false, theme, focus_handle: cx.focus_handle(), focus_pending: true }
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(scm) = self.scm.upgrade() {
-            let wf = scm.read(cx).workbench_focus.clone();
-            scm.update(cx, |s, cx| s.close_diff(cx));
-            window.focus(&wf, cx);
-        }
-    }
-}
-
-/// Background for a diff line: (removed, added) shades per theme.
-fn shades(t: &Theme) -> (u32, u32) {
-    if t.dark { (0x4a2326, 0x1f3d26) } else { (0xfbe1e1, 0xdcf5df) }
-}
-
-fn expand_tabs(s: &str) -> String {
-    s.replace('\t', "    ")
-}
-
-fn number(n: Option<usize>, t: &Theme) -> Div {
-    div().w(px(44.)).flex_none().pr_2().flex().justify_end().text_color(hex(t.gutter_fg)).child(n.map(|n| n.to_string()).unwrap_or_default())
-}
-
-impl Render for DiffView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
-        if self.focus_pending {
-            self.focus_pending = false;
-            let fh = self.focus_handle.clone();
-            window.defer(cx, move |w, cx| w.focus(&fh, cx));
-        }
-        let (rm, add) = shades(&t);
-        let header = div()
-            .h(px(34.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .bg(hex(t.tab_active_bg))
-            .border_b_1()
-            .border_color(hex(t.border))
-            .text_size(px(12.))
-            .child(div().text_color(hex(t.fg)).child(SharedString::from(self.title.clone())))
-            .child(div().text_color(hex(0x3fb950)).child(format!("+{}", self.diff.added)))
-            .child(div().text_color(hex(0xd2453f)).child(format!("−{}", self.diff.removed)))
-            .child(div().flex_1())
-            .child(small_button("diff-mode", if self.inline { "Side by Side" } else { "Inline" }, &t).on_click(cx.listener(|v, _, _, cx| {
-                v.inline = !v.inline;
-                cx.notify();
-            })))
-            .child(small_button("diff-close", "×", &t).on_click(cx.listener(|v, _, w, cx| v.close(w, cx))));
-        let names = div()
-            .h(px(22.))
-            .flex_none()
-            .flex()
-            .text_size(px(11.))
-            .text_color(hex(t.muted))
-            .border_b_1()
-            .border_color(hex(t.border))
-            .child(div().flex_1().px_3().child(SharedString::from(self.left_name.clone())))
-            .when(!self.inline, |d| d.child(div().flex_1().px_3().child(SharedString::from(self.right_name.clone()))));
-        let count = if self.inline { self.diff.inline.len() } else { self.diff.side.len() };
-        let list = uniform_list(
-            "diff-rows",
-            count,
-            cx.processor(move |v, range: Range<usize>, _w, _cx| {
-                let t = v.theme;
-                let row = || div().h(px(ROW_HEIGHT)).flex().items_center().whitespace_nowrap().font(mono_font()).text_size(px(13.));
-                if v.inline {
-                    v.diff.inline[range.start.min(v.diff.inline.len())..range.end.min(v.diff.inline.len())]
-                        .iter()
-                        .map(|r| {
-                            let bg = match r.kind {
-                                Kind::Removed => Some(rm),
-                                Kind::Added => Some(add),
-                                _ => None,
-                            };
-                            let mark = match r.kind {
-                                Kind::Removed => "-",
-                                Kind::Added => "+",
-                                _ => " ",
-                            };
-                            row().when_some(bg, |d, c| d.bg(hex(c))).child(number(r.old, &t)).child(number(r.new, &t)).child(div().w(px(14.)).child(mark)).child(expand_tabs(&r.text)).into_any_element()
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    v.diff.side[range.start.min(v.diff.side.len())..range.end.min(v.diff.side.len())]
-                        .iter()
-                        .map(|r| {
-                            let (lb, rb) = match r.kind {
-                                Kind::Removed => (Some(rm), None),
-                                Kind::Added => (None, Some(add)),
-                                Kind::Changed => (Some(rm), Some(add)),
-                                Kind::Same => (None, None),
-                            };
-                            let half = |side: &Option<(usize, String)>, bg: Option<u32>| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .flex()
-                                    .items_center()
-                                    .overflow_hidden()
-                                    .when_some(bg, |d, c| d.bg(hex(c)))
-                                    .child(number(side.as_ref().map(|s| s.0), &t))
-                                    .child(side.as_ref().map(|s| expand_tabs(&s.1)).unwrap_or_default())
-                            };
-                            row().child(half(&r.left, lb)).child(div().w(px(1.)).h_full().bg(hex(t.border))).child(half(&r.right, rb)).into_any_element()
-                        })
-                        .collect::<Vec<_>>()
-                }
-            }),
-        )
-        .flex_1();
-        let body: AnyElement = if count == 0 {
-            div().p_3().text_color(hex(t.muted)).child("The files are identical.").into_any_element()
-        } else {
-            list.into_any_element()
-        };
-        div()
-            .id("diff-view")
-            .key_context("DiffView")
-            .track_focus(&self.focus_handle)
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .bg(hex(t.bg))
-            .text_color(hex(t.fg))
-            .on_action(cx.listener(|v, _: &actions::Escape, w, cx| v.close(w, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|v, _, w, cx| w.focus(&v.focus_handle, cx)))
-            .child(header)
-            .child(names)
-            .child(body)
-    }
-}
-
-impl Focusable for DiffView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
     }
 }
 
@@ -937,20 +787,11 @@ impl Workbench {
         self.scm.update(cx, |s, cx| s.refresh(cx));
     }
 
-    pub fn git_commit(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.scm.update(cx, |s, cx| s.commit(push, window, cx));
-    }
-
-    pub fn git_op(&mut self, name: &'static str, done: &'static str, cx: &mut Context<Self>) {
-        self.scm.update(cx, |s, cx| s.op(name, vec![json!({})], done, cx));
-    }
-
-    pub fn git_switch_branch(&mut self, cx: &mut Context<Self>) {
-        self.scm.update(cx, |s, cx| s.open_switch_branch(cx));
-    }
-
-    pub fn git_create_branch(&mut self, cx: &mut Context<Self>) {
-        self.scm.update(cx, |s, cx| s.open_create_branch(cx));
+    pub fn git_commit(&mut self, what: Commit, window: &mut Window, cx: &mut Context<Self>) {
+        self.scm.update(cx, |s, cx| s.commit(what, window, cx));
+        if let Some(e) = self.scm.read(cx).model.error.clone() {
+            self.report(e, true, cx);
+        }
     }
 
     pub fn git_locate(&mut self, cx: &mut Context<Self>) {
@@ -962,11 +803,6 @@ impl Workbench {
         let theme = self.state.theme;
         self.scm.update(cx, |s, _| s.theme = theme);
         div().flex_1().min_h_0().flex().flex_col().child(self.scm.clone())
-    }
-
-    /// The diff view, shown in place of the editor while it is open.
-    pub(crate) fn scm_diff(&self, cx: &App) -> Option<Entity<DiffView>> {
-        self.scm.read(cx).diff.clone()
     }
 
     /// The prompt overlay when a prompt is open; also keeps the refresh-on-focus subscription in place.

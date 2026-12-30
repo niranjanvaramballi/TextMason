@@ -82,3 +82,22 @@ vte = "0.15"
 similar = "3"
 # Column width of CJK and emoji characters in the terminal grid (MIT/Apache; already in GPUI's tree).
 unicode-width = "0.2"
+
+# ---- text commands (all MIT/Apache and already in the tree through other crates, except as noted)
+# Lookaround and backreferences in Advanced Find / Replace, the outline patterns (as in crates/tm-search) and the
+# grammars of extensions.
+fancy-regex = "0.14"
+# Characters as people see them, for Transpose Characters.
+unicode-segmentation = "1"
+sha1 = "0.10"
+sha2 = "0.11"
+# Random bytes for UUIDs and Shuffle Lines.
+getrandom = "0.4"
+# The system handle of the window, for Always on Top (MIT/Apache; GPUI hands it out in this type).
+raw-window-handle = "0.6"
+# Local time and date formats for Insert Date/Time and the timestamp conversion.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# Asks the X11 window manager to keep the window on top (MIT/Apache; GPUI's own X11 library).
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = "0.13"

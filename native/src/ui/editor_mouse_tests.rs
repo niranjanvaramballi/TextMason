@@ -135,13 +135,13 @@ fn line_commands_have_their_keys(cx: &mut TestAppContext) {
     show(cx, &wb, "a(b)\nc");
     cx.simulate_keystrokes("alt-down");
     assert_eq!(text(cx, &wb), "c\na(b)");
-    cx.simulate_keystrokes("alt-up shift-alt-down");
+    cx.simulate_keystrokes("alt-up ctrl-shift-d");
     assert_eq!(text(cx, &wb), "a(b)\na(b)\nc");
     cx.simulate_keystrokes("ctrl-/");
     assert_eq!(text(cx, &wb), "a(b)\n// a(b)\nc");
     cx.simulate_keystrokes("ctrl-/ home right ctrl-shift-\\");
     assert_eq!(caret(cx, &wb), (1, 3));
-    cx.simulate_keystrokes("ctrl-z shift-alt-up");
+    cx.simulate_keystrokes("ctrl-z ctrl-shift-d");
     assert_eq!(text(cx, &wb), "a(b)\n// a(b)\n// a(b)\nc");
 }
 

@@ -54,7 +54,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn ext_refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ext_refresh(&mut self, cx: &mut Context<Self>) {
         let svc = self.services.clone();
         cx.spawn(async move |this, cx| {
             let list = svc.call("ext:list", vec![]).await;
@@ -68,6 +68,10 @@ impl Workbench {
             }) else {
                 return;
             };
+            // ---- what they add to the editor (ui::ext_host)
+            if let Ok(c) = svc.call("ext:contributions", vec![]).await {
+                let _ = this.update(cx, |this, cx| this.ext_apply(&c, cx));
+            }
             if runs_code {
                 // starts the extension host if it is not running, which is also what notices a missing Node.js
                 let started = svc.call("ext:activate", vec![json!("onStartup")]).await;
@@ -195,37 +199,24 @@ impl Workbench {
     pub(super) fn on_ext_event(&mut self, ev: &Value, cx: &mut Context<Self>) {
         let m = &mut self.features.ext.model;
         match ev["type"].as_str() {
-            Some("log") => m.add_log(ev["text"].as_str().unwrap_or("")),
+            Some("log") => {
+                let text = ev["text"].as_str().unwrap_or("");
+                m.add_log(text);
+                self.ext_log("Extensions", text);
+            }
             Some("state") => {
                 if let Some(problem) = m.on_state(ev) {
                     self.report(problem, true, cx);
                 }
             }
-            Some("notify") if ev["method"] == "output.append" => m.add_log(ev["params"]["text"].as_str().unwrap_or("")),
+            // ---- running extensions (ui::ext_host)
+            Some("notify") => self.ext_notify(ev["method"].as_str().unwrap_or(""), &ev["params"], cx),
             Some("request") => self.ext_request(ev, cx),
+            Some("hostReset") => self.ext_host_reset(),
+            Some("changed") => self.ext_refresh(cx),
             _ => return,
         }
         cx.notify();
-    }
-
-    /// Something a running extension asks the editor to do. Every request gets an answer, or the extension would wait
-    /// for ever.
-    fn ext_request(&mut self, ev: &Value, cx: &mut Context<Self>) {
-        let p = &ev["params"];
-        let answer = match ev["method"].as_str().unwrap_or("") {
-            "clipboard.read" => json!({ "result": cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default() }),
-            "clipboard.write" => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(p["text"].as_str().unwrap_or("").into()));
-                json!({ "result": null })
-            }
-            "message.show" => {
-                let from = ev["ext"].as_str().unwrap_or("");
-                self.report(format!("{from}: {}", p["message"].as_str().unwrap_or("")), p["severity"] == "error", cx);
-                json!({ "result": null })
-            }
-            other => json!({ "error": format!("{other} is not available in the native preview of TextMason") }),
-        };
-        drop(self.services.call("ext:respond", vec![ev["rid"].clone(), answer]));
     }
 
     // ---- drawing

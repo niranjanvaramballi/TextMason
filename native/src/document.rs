@@ -1,11 +1,16 @@
 //! An open file: the editor model plus what the file service told us about the bytes on disk (encoding, BOM, line
 //! ending) so saving writes them back the same way.
 use crate::editor::{CommentStyle, DisplayMap, EditorModel, LineEdit, TextChange};
-use crate::syntax::{Language, Syntax};
+use crate::editor::{map_line, Selection};
+use crate::file_rules::{detect_indentation, rules_for, Rules};
+use crate::languages::{self, Mode};
+use crate::syntax::{Language, Syntax, MAX_PARSE_BYTES};
+use crate::udl::{LineSyntax, Udl};
 use crate::view::WrapMode;
 use serde_json::{json, Value};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub struct Document {
     pub path: Option<PathBuf>,
@@ -34,6 +39,43 @@ pub struct Document {
     pub lsp_changes: Option<Vec<TextChange>>,
     /// Problems the language server reported, as character ranges that move with the text until the next report.
     pub diagnostics: Vec<Diagnostic>,
+    /// The language mode, and whether the user picked it instead of the file name.
+    pub mode: Mode,
+    pub mode_chosen: bool,
+    /// Highlighting of languages without a grammar.
+    pub line_syntax: Option<LineSyntax>,
+    /// Bookmarked lines, ascending.
+    pub bookmarks: Vec<usize>,
+    /// Where the text changed last.
+    pub last_edit: Option<usize>,
+    /// Follow the end of the file as it grows.
+    pub tail: bool,
+    /// Title of a document that has no file, such as a tool's output.
+    pub name: Option<String>,
+    /// Shows something of the app's own (keyboard reference, notices): not part of the session, never unsaved.
+    pub scratch: bool,
+    /// Indentation picked for this document: (spaces, size).
+    pub indent_chosen: Option<(bool, usize)>,
+    /// Indentation found in the text when it was opened; a size of 0 leaves it to the settings.
+    indent_found: Option<(bool, usize)>,
+    /// Settings that `.editorconfig` and the document classes make for this file.
+    pub rules: Rules,
+    /// Carets, scrolling and folds in the other editor group, while it shows this document too.
+    pub parked: Option<ParkedView>,
+    /// Words that are not in the dictionary.
+    pub misspelled: Vec<Range<usize>>,
+    /// Tab stops of the snippet being filled in, in order, and the current one.
+    pub stops: Option<(Vec<Range<usize>>, usize)>,
+}
+
+/// How a document is shown in the group that does not have the keyboard.
+#[derive(Default)]
+pub struct ParkedView {
+    pub sels: Vec<Selection>,
+    pub primary: usize,
+    pub view: DisplayMap,
+    pub scroll_top: f32,
+    pub scroll_left: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -120,19 +162,65 @@ impl Document {
     }
 
     fn build(path: Option<PathBuf>, text: &str, encoding: String, bom: bool, eol: &'static str, untitled: usize) -> Self {
-        let language = path.as_deref().map_or(Language::PlainText, |p| Language::from_path(&p.to_string_lossy()));
-        let mut d = Self { path, model: EditorModel::new(text), syntax: None, language, encoding, bom, eol, untitled, lossless: true, disk: None, view: DisplayMap::default(), wrap_setting: WrapMode::Off, trim_on_save: false, newline_on_save: false, wrap_toggled: None, line_edits: vec![], lsp_changes: None, diagnostics: vec![] };
-        d.set_language(language);
+        let mut d = Self {
+            path, model: EditorModel::new(text), syntax: None, language: Language::PlainText, encoding, bom, eol, untitled, lossless: true, disk: None, view: DisplayMap::default(), wrap_setting: WrapMode::Off,
+            trim_on_save: false, newline_on_save: false, wrap_toggled: None, line_edits: vec![], lsp_changes: None, diagnostics: vec![], mode: languages::plain_text(), mode_chosen: false, line_syntax: None,
+            bookmarks: vec![], last_edit: None, tail: false, name: None, scratch: false, indent_chosen: None, indent_found: None, rules: Rules::default(), parked: None, misspelled: vec![], stops: None,
+        };
+        d.detect_mode(&[]);
+        d.indent_found = detect_indentation(d.model.rope().lines().map(|l| l.to_string().into()));
         d
     }
 
-    pub fn set_language(&mut self, lang: Language) {
-        self.language = lang;
-        self.syntax = Syntax::new(lang);
+    /// Indentation, wrapping and clean-up: what the user picked for this document, then the rules for its file, what the
+    /// text itself uses, and the general settings.
+    pub fn apply_rules(&mut self, s: &Value) {
+        let name = self.path.as_ref().map_or_else(|| self.title(), |p| p.to_string_lossy().into_owned());
+        self.rules = rules_for(&name, self.path.is_some(), s);
+        let r = &self.rules;
+        let general = s["editor.tabSize"].as_u64().filter(|n| (1..=16).contains(n)).unwrap_or(4) as usize;
+        let found = self.indent_found.map(|(spaces, n)| (spaces, if n == 0 { general } else { n }));
+        let (spaces, size) = found.unwrap_or((s["editor.insertSpaces"].as_bool().unwrap_or(true), general));
+        let (spaces, size) = (r.insert_spaces.unwrap_or(spaces), r.tab_size.unwrap_or(size));
+        (self.model.insert_spaces, self.model.tab_size) = self.indent_chosen.unwrap_or((spaces, size));
+        self.trim_on_save = r.trim_trailing.unwrap_or(s["files.trimTrailingWhitespace"] == true);
+        self.newline_on_save = r.final_newline.unwrap_or(s["files.insertFinalNewline"] == true);
+        self.wrap_setting = match &r.word_wrap {
+            Some(w) => WrapMode::from_settings(&json!({ "editor.wordWrap": w, "editor.wordWrapColumn": s["editor.wordWrapColumn"] })),
+            None => WrapMode::from_settings(s),
+        };
+    }
+
+    /// Take the language from the file's name and first line, unless the user picked one.
+    pub fn detect_mode(&mut self, user: &[Arc<Udl>]) {
+        if self.mode_chosen {
+            return;
+        }
+        let first: String = self.model.rope().line(0).chars().take(300).filter(|c| *c != '\n').collect();
+        let mode = match (&self.path, &self.name) {
+            (Some(p), _) => languages::detect(&p.to_string_lossy(), &first, user),
+            (None, Some(n)) => languages::detect(n, "", user),
+            _ => return,
+        };
+        if mode != self.mode {
+            self.set_mode(mode);
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.language = mode.grammar;
+        self.syntax = Syntax::new(mode.grammar);
         if let Some(s) = self.syntax.as_mut() {
             s.parse(self.model.rope());
         }
+        self.line_syntax = mode.custom.as_ref().filter(|_| self.model.rope().len_bytes() <= MAX_PARSE_BYTES).map(|u| LineSyntax::new(u.0.clone()));
+        self.mode = mode;
         self.model.take_byte_edits();
+    }
+
+    /// Is this byte of the text inside a comment or a string?
+    pub fn is_literal(&self, byte: usize) -> bool {
+        self.syntax.as_ref().is_some_and(|s| s.is_literal(byte)) || self.line_syntax.as_ref().is_some_and(|s| s.is_literal(self.model.rope(), byte))
     }
 
     /// Feed the model's edits to the parser and to everything kept per line; call after every editing command.
@@ -145,16 +233,46 @@ impl Document {
         if changes.is_empty() {
             return;
         }
-        if !self.diagnostics.is_empty() {
-            for c in &changes {
-                let new = c.text.chars().count();
-                let shift = |p: usize| if p >= c.range.end { p - c.range.len() + new } else { p.min(c.range.start) };
-                // text typed at the end of a problem is not part of it
-                self.diagnostics.iter_mut().for_each(|d| d.range = shift(d.range.start)..if d.range.end == c.range.end && c.range.is_empty() { d.range.end } else { shift(d.range.end) });
+        // a check of the whole text is out of date as soon as it changes
+        self.diagnostics.retain(|d| d.source != "validate");
+        for c in &changes {
+            self.last_edit = Some(c.range.start);
+            let new = c.text.chars().count();
+            let shift = |p: usize| if p >= c.range.end { p - c.range.len() + new } else { p.min(c.range.start) };
+            // text typed at the end of a problem is not part of it
+            let moved = |r: &Range<usize>| shift(r.start)..if r.end == c.range.end && c.range.is_empty() { r.end } else { shift(r.end) };
+            self.diagnostics.iter_mut().for_each(|d| d.range = moved(&d.range));
+            // a word being edited is looked up again; until then it is not marked
+            self.misspelled.retain_mut(|r| {
+                let touched = c.range.start <= r.end && c.range.end >= r.start;
+                *r = moved(r);
+                !touched
+            });
+            if let Some((stops, at)) = self.stops.as_mut() {
+                for (i, r) in stops.iter_mut().enumerate() {
+                    // what is typed at the current stop belongs to it, also at its very end
+                    let inside = i == *at && c.range.start >= r.start && c.range.end <= r.end;
+                    *r = if inside { r.start..r.end - c.range.len() + new } else { shift(r.start)..shift(r.end) };
+                }
+            }
+            if let Some(p) = self.parked.as_mut() {
+                p.sels.iter_mut().for_each(|s| *s = Selection::new(shift(s.anchor), shift(s.head)));
             }
         }
         let lines: Vec<LineEdit> = changes.iter().map(LineEdit::from).collect();
         self.view.edited(&lines, self.model.rope());
+        if let Some(p) = self.parked.as_mut() {
+            p.view.edited(&lines, self.model.rope());
+        }
+        if let Some(s) = &self.line_syntax {
+            s.changed(lines.iter().map(|e| e.start).min().unwrap_or(0));
+        }
+        if !self.bookmarks.is_empty() {
+            for e in &lines {
+                self.bookmarks = self.bookmarks.iter().filter_map(|b| map_line(*b, e)).collect();
+            }
+            self.bookmarks.dedup();
+        }
         if self.path.is_some() {
             self.line_edits.extend(lines.into_iter().filter(|e| e.old_end != e.new_end || e.start != e.old_end));
         }
@@ -166,16 +284,28 @@ impl Document {
     pub fn title(&self) -> String {
         match &self.path {
             Some(p) => p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()),
-            None => format!("Untitled-{}", self.untitled),
+            None => self.name.clone().unwrap_or_else(|| format!("Untitled-{}", self.untitled)),
         }
     }
 
     pub fn comment_style(&self) -> Option<CommentStyle> {
-        CommentStyle::for_file(&self.path.as_ref()?.to_string_lossy())
+        // the table by file name knows more languages than can be highlighted
+        let by_name = || CommentStyle::for_file(&self.path.as_ref()?.to_string_lossy());
+        let own = || match languages::comments(&self.mode) {
+            (Some(line), _) => Some(CommentStyle { open: line.into(), close: "".into() }),
+            (None, Some((open, close))) => Some(CommentStyle { open: open.into(), close: close.into() }),
+            _ => None,
+        };
+        if self.mode_chosen || self.mode.custom.is_some() { own().or_else(by_name) } else { by_name().or_else(own) }
+    }
+
+    /// The marks around a block comment.
+    pub fn block_comment(&self) -> Option<(String, String)> {
+        languages::comments(&self.mode).1
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.model.is_dirty()
+        !self.scratch && self.model.is_dirty()
     }
 
     /// Clean the text up as the settings ask, as one undoable step.
@@ -204,15 +334,18 @@ impl Document {
         self.disk = disk_sig(answer);
         self.lossless = true;
         if self.path.as_deref() != Some(&path) {
-            self.path = Some(path.clone());
-            self.set_language(Language::from_path(&path.to_string_lossy()));
+            self.path = Some(path);
+            self.name = None;
+            self.detect_mode(&[]);
         }
         self.model.mark_saved_version(version);
     }
 
     /// Take over the text and format the file was just read with, as one undoable step.
     pub fn reloaded(&mut self, fresh: Document) {
+        let read_only = std::mem::take(&mut self.model.read_only);
         self.model.replace_all_text(&fresh.model.text());
+        self.model.read_only = read_only;
         self.model.mark_saved();
         (self.encoding, self.bom, self.eol, self.disk, self.lossless) = (fresh.encoding, fresh.bom, fresh.eol, fresh.disk, fresh.lossless);
         self.sync_syntax();
@@ -220,11 +353,8 @@ impl Document {
 
     /// The file was renamed or moved; its bytes and the unsaved edits are the same.
     pub fn moved_to(&mut self, path: PathBuf) {
-        let language = Language::from_path(&path.to_string_lossy());
         self.path = Some(path);
-        if language != self.language {
-            self.set_language(language);
-        }
+        self.detect_mode(&[]);
     }
 
     /// The encoding the next save uses (an id of [`ENCODINGS`]). UTF-16 files need a byte order mark to be recognised.

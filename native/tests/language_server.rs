@@ -195,9 +195,161 @@ fn go_to_definition_in_this_and_another_file(cx: &mut TestAppContext) {
     let secondary = f.cx.update(|_, cx| Modifiers::secondary_key(cx));
     f.cx.simulate_click(there, secondary);
     f.until("other file", |f| f.caret() == ("other.fake".into(), (1, 4)));
-    f.cx.simulate_keystrokes("ctrl-tab end");
+    f.cx.simulate_keystrokes("ctrl-pagedown end");
     let end = f.caret();
     assert_eq!(end.0, "main.fake");
     f.cx.simulate_keystrokes("ctrl-home down end f12");
     f.until("nothing found", |f| f.wb.read_with(f.cx, |w, _| w.state.status.as_ref().is_some_and(|s| s.0 == "No definition found")));
+}
+
+fn accept(f: &mut Fixture, title: &str, value: Option<&str>, yes: bool) {
+    f.until(title, |f| f.wb.read_with(f.cx, |w, cx| w.features.dialog.read(cx).form().is_some_and(|x| x.title.contains(title))));
+    let dialog = f.wb.read_with(f.cx, |w, _| w.features.dialog.clone());
+    dialog.update(f.cx, |d, cx| {
+        value.into_iter().for_each(|v| d.set("value", v, cx));
+        d.finish(yes, cx);
+    });
+    f.cx.run_until_parked();
+}
+
+fn choose(f: &mut Fixture, label: &str) {
+    f.until(label, |f| f.wb.read_with(f.cx, |w, cx| w.tools.pick.read(cx).labels().iter().any(|l| l.contains(label))));
+    f.cx.simulate_input(label);
+    f.until(label, |f| f.wb.read_with(f.cx, |w, cx| w.tools.pick.read(cx).labels().first().is_some_and(|l| l.contains(label))));
+    f.cx.simulate_keystrokes("enter");
+}
+
+fn status(f: &mut Fixture) -> String {
+    f.wb.read_with(f.cx, |w, _| w.state.status.clone().map(|s| s.0).unwrap_or_default())
+}
+
+#[gpui::test]
+fn rename_changes_open_and_closed_files(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-rename", "let name\nname\noutside\n");
+    let beside = f.dir.parent().unwrap().join("beside.fake");
+    std::fs::write(&beside, "keep! me").unwrap();
+    f.cx.simulate_keystrokes("down f2");
+    accept(&mut f, "Rename name to…", Some("title"), true);
+    f.until("renamed", |f| status(f) == "Renamed name → title in 2 file(s)");
+    assert_eq!(f.text(), "let title\ntitle\noutside\n");
+    assert_eq!(std::fs::read_to_string(f.dir.join("other.fake")).unwrap(), "title\nlet elsewhere\n", "a closed file is rewritten on disk");
+    f.cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(f.text(), "let name\nname\noutside\n", "one undo step");
+
+    // a file outside the workspace is only touched after a yes
+    f.cx.simulate_keystrokes("ctrl-end up f2");
+    accept(&mut f, "Rename outside to…", Some("x"), true);
+    accept(&mut f, "outside the workspace", None, false);
+    assert_eq!((f.text().as_str(), std::fs::read_to_string(&beside).unwrap().as_str()), ("let name\nname\noutside\n", "keep! me"));
+    f.cx.simulate_keystrokes("f2");
+    accept(&mut f, "Rename outside to…", Some("x"), true);
+    accept(&mut f, "outside the workspace", None, true);
+    f.until("written", |_| std::fs::read_to_string(&beside).unwrap() == "x me" );
+    f.until("done", |f| status(f).ends_with("in 3 file(s)"));
+
+    f.cx.simulate_keystrokes("ctrl-home f2");
+    f.until("refused by the server", |f| status(f) == "This symbol cannot be renamed.");
+}
+
+#[gpui::test]
+fn references_and_places_to_choose_from(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-refs", "let alpha\nalpha alpha\n");
+    f.cx.simulate_keystrokes("down shift-f12");
+    f.until("references listed", |f| f.wb.read_with(f.cx, |w, _| w.tools.results.rows.len() == 6));
+    f.wb.read_with(f.cx, |w, _| {
+        let r = &w.tools.results;
+        assert_eq!(r.title, "4 reference(s) to alpha in 2 file(s)");
+        let rows: Vec<&str> = r.rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!((rows[0], rows[1], rows[4]), ("main.fake (3)", "    1:5    let alpha", "other.fake (1)"));
+        assert!(rows[5].ends_with("let elsewhere"));
+    });
+    let last = f.cx.debug_bounds("result-5").unwrap().center();
+    f.cx.simulate_click(last, Modifiers::default());
+    f.until("opened", |f| f.caret() == ("other.fake".into(), (1, 13)));
+
+    f.cx.simulate_keystrokes("ctrl-pagedown ctrl-f12");
+    choose(&mut f, "other.fake:2");
+    f.until("the chosen implementation", |f| f.caret() == ("other.fake".into(), (1, 0)));
+
+    f.wb.update(f.cx, |w, cx| w.workspace_symbol(cx));
+    choose(&mut f, "elsewhere");
+    f.until("the symbol", |f| f.caret() == ("other.fake".into(), (1, 4)));
+
+    f.cx.simulate_keystrokes("ctrl-pagedown");
+    let mut rx = f.wb.update(f.cx, |w, cx| w.document_symbols(cx));
+    let mut names = None;
+    f.until("symbols", |_| {
+        names = names.take().or_else(|| rx.try_recv().ok().flatten());
+        names.is_some()
+    });
+    assert_eq!(names.flatten().unwrap().iter().map(|s| (s.name.as_str(), s.kind, s.line)).collect::<Vec<_>>(), [("alpha", "Variable", 0)]);
+}
+
+#[gpui::test]
+fn formatting_the_document_or_the_selection(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-format", "a  b\nc  d\n");
+    f.cx.simulate_keystrokes("down shift-end ctrl-k ctrl-f");
+    f.until("selection", |f| f.text() == "a  b\nc d\n");
+    f.cx.simulate_keystrokes("shift-alt-f");
+    f.until("document", |f| f.text() == "a b\nc d\n");
+    f.cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(f.text(), "a  b\nc d\n");
+}
+
+#[gpui::test]
+fn code_actions_and_edits_the_server_asks_for(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-actions", "bad\nfine\n");
+    f.until("problem", |f| f.wb.read_with(f.cx, |w, _| w.lsp.actions.problems.len() == 1));
+    f.cx.simulate_keystrokes("ctrl-.");
+    f.until("actions", |f| f.wb.read_with(f.cx, |w, cx| w.tools.pick.read(cx).labels() == ["Make it good", "Run a command", "Write outside"]));
+    f.cx.simulate_keystrokes("enter");
+    f.until("fixed", |f| f.text() == "good\nfine\n");
+    assert!(f.log_lines().iter().any(|l| l == "diagnostics 1"), "the problem at the caret is sent along");
+    f.until("no problems left", |f| f.wb.read_with(f.cx, |w, _| w.lsp.actions.problems.is_empty()));
+    f.cx.simulate_keystrokes("ctrl-.");
+    choose(&mut f, "Run a command");
+    f.until("the server's edit", |f| f.text() == "from the server\ngood\nfine\n");
+    f.until("answered", |f| f.log_lines().iter().any(|l| l == r#"answer {"applied":true}"#));
+    f.cx.simulate_keystrokes("ctrl-.");
+    choose(&mut f, "Write outside");
+    f.until("refused", |f| f.log_lines().iter().any(|l| l.contains(r#""applied":false"#)));
+    assert!(!f.dir.parent().unwrap().join("beside.fake").exists());
+
+    // the log arrives in batches
+    f.until("logged", |f| {
+        f.wb.update(f.cx, |w, cx| w.show_lsp_log(cx));
+        f.wb.read_with(f.cx, |w, _| w.tools.results.text().contains("Refused workspace/applyEdit"))
+    });
+}
+
+#[gpui::test]
+fn parameter_hints_follow_the_call(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-signature", "\n");
+    let hint = |f: &mut Fixture| f.wb.read_with(f.cx, |w, _| w.lsp.actions.signature.as_ref().map(|s| (s.shown.label.clone(), s.shown.active.clone().map(|r| s.shown.label[r].to_string()))));
+    f.cx.simulate_input("call");
+    f.cx.simulate_input("(");
+    f.until("first parameter", |f| hint(f) == Some(("call(first, second)".into(), Some("first".into()))));
+    f.cx.simulate_input("1");
+    f.cx.simulate_input(",");
+    f.until("second parameter", |f| hint(f).is_some_and(|h| h.1.as_deref() == Some("second")));
+    f.cx.simulate_keystrokes("escape");
+    assert_eq!(hint(&mut f), None);
+    f.cx.simulate_keystrokes("ctrl-shift-space");
+    f.until("by key", |f| hint(f).is_some());
+    f.cx.simulate_keystrokes("down");
+    assert_eq!(hint(&mut f), Some(("call()".into(), None)), "the other overload");
+    f.cx.simulate_input(")");
+    f.until("closed after the call", |f| hint(f).is_none());
+}
+
+#[gpui::test]
+fn problems_and_servers_are_listed(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-lists", "one bad\n");
+    f.until("problem", |f| f.wb.read_with(f.cx, |w, _| w.lsp.actions.problems.len() == 1));
+    f.wb.update(f.cx, |w, cx| w.show_problems(cx));
+    f.wb.read_with(f.cx, |w, _| assert_eq!((w.tools.results.title.as_str(), w.tools.results.rows[1].text.as_str()), ("Problems: 1 error(s), 0 warning(s), 1 file(s)", "    1:5    error: bad word (fake)")));
+    f.wb.update(f.cx, |w, cx| w.server_actions(cx));
+    f.until("the running server", |f| f.wb.read_with(f.cx, |w, cx| w.tools.pick.read(cx).labels().starts_with(&["Restart fake", "Stop fake"])));
+    choose(&mut f, "Stop fake");
+    f.until("stopped", |f| f.wb.read_with(f.cx, |w, _| !w.lsp.is_ready() && w.lsp.actions.problems.is_empty()));
 }

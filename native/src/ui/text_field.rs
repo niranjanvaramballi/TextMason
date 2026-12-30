@@ -21,6 +21,9 @@ pub enum FieldEvent {
     Cancel,
     Next,
     Previous,
+    /// The arrow keys in a field of one line.
+    Up,
+    Down,
     Blur,
 }
 
@@ -82,6 +85,11 @@ impl TextField {
             FieldKey::Edit(EditCmd::Outdent) => cx.emit(FieldEvent::Previous),
             FieldKey::Copy | FieldKey::Cut if self.secret => {}
             other => {
+                match other {
+                    FieldKey::Edit(EditCmd::Move(Motion::Up, false)) if !self.multiline => cx.emit(FieldEvent::Up),
+                    FieldKey::Edit(EditCmd::Move(Motion::Down, false)) if !self.multiline => cx.emit(FieldEvent::Down),
+                    _ => {}
+                }
                 let before = self.model.version();
                 apply_field_key(&mut self.model, other, self.multiline, cx);
                 if self.model.version() != before {

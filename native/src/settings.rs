@@ -11,6 +11,8 @@ pub enum Control {
     Text,
     /// Names separated by commas, stored as a JSON list.
     List,
+    /// Column numbers separated by commas.
+    Columns,
     Choice(&'static [(&'static str, &'static str)]),
 }
 
@@ -57,9 +59,12 @@ pub const SETTINGS: &[Setting] = settings! {
         true "editor.insertSpaces" "Insert spaces for Tab" "" Control::Toggle;
         true "editor.wordWrap" "Word wrap" "" Control::Choice(&[("off", "Off"), ("on", "On"), ("wordWrapColumn", "At column"), ("bounded", "Bounded")]);
         true "editor.wordWrapColumn" "Wrap column" "For \"At column\" and \"Bounded\"." Control::Number(1.0, 10_000.0);
-        false "editor.lineNumbers" "Line numbers" "" Control::Choice(&[("on", "On"), ("off", "Off"), ("relative", "Relative")]);
-        false "editor.renderWhitespace" "Show whitespace" "" Control::Choice(&[("none", "None"), ("selection", "In selection"), ("boundary", "Boundary"), ("trailing", "Trailing"), ("all", "All")]);
-        false "editor.minimap" "Document map (minimap)" "" Control::Toggle;
+        true "editor.lineNumbers" "Line numbers" "" Control::Choice(&[("on", "On"), ("off", "Off"), ("relative", "Relative")]);
+        true "editor.renderWhitespace" "Show whitespace" "" Control::Choice(&[("none", "None"), ("selection", "In selection"), ("boundary", "Boundary"), ("trailing", "Trailing"), ("all", "All")]);
+        true "editor.minimap" "Document map (minimap)" "" Control::Toggle;
+        true "editor.guides.indentation" "Indent guides" "" Control::Toggle;
+        true "editor.rulers" "Column rulers" "Columns separated by commas, such as 80, 120." Control::Columns;
+        true "editor.showEol" "Show end of line" "" Control::Toggle;
         false "editor.stickyScroll" "Sticky scroll" "" Control::Toggle;
     }
     "Files" {
@@ -67,7 +72,10 @@ pub const SETTINGS: &[Setting] = settings! {
         true "files.fallbackEncoding" "Fallback encoding" "Used to read files that are not Unicode." Control::Choice(ENCODINGS);
         true "files.largeFileThresholdMB" "Large file threshold (MB)" "" Control::Number(1.0, 4096.0);
         true "files.exclude" "Excluded names" "Left out of search and Go to File; separate with commas." Control::List;
-        false "files.autoSave" "Auto save" "" Control::Choice(&[("off", "Off"), ("afterDelay", "After delay"), ("onFocusChange", "On focus change")]);
+        true "files.autoSave" "Auto save" "" Control::Choice(&[("off", "Off"), ("afterDelay", "After delay"), ("onFocusChange", "On focus change")]);
+        true "files.autoSaveDelay" "Auto save delay" "Milliseconds after the last change." Control::Number(100.0, 3_600_000.0);
+        true "files.defaultEncoding" "Default encoding" "For new files." Control::Choice(&[("utf8", "UTF-8"), ("utf8bom", "UTF-8 with BOM"), ("utf16le", "UTF-16 LE"), ("utf16be", "UTF-16 BE"), ("windows1252", "Windows 1252"), ("iso88591", "ISO 8859-1")]);
+        true "window.restoreSession" "Restore session" "Open tabs, folder and unsaved text come back at the next start; closing the app then never asks to save." Control::Toggle;
         true "files.trimTrailingWhitespace" "Trim trailing whitespace on save" "" Control::Toggle;
         true "files.insertFinalNewline" "Insert final newline on save" "" Control::Toggle;
     }
@@ -75,6 +83,9 @@ pub const SETTINGS: &[Setting] = settings! {
         true "search.useGitignore" "Honour .gitignore" "Find in Files and Go to File skip ignored files." Control::Toggle;
         true "search.includeHidden" "Search hidden files" "" Control::Toggle;
         true "search.maxResults" "Maximum results" "" Control::Number(1.0, 1_000_000.0);
+    }
+    "Spelling" {
+        true "spell.enabled" "Spell check" "Marks unknown words in text files and in comments and strings of code." Control::Toggle;
     }
     "Terminal" {
         true "terminal.shell" "Shell" "Path of the shell for new terminals; empty uses the system default." Control::Text;
@@ -188,6 +199,7 @@ pub fn parse(control: Control, text: &str) -> Result<Value, String> {
     match control {
         Control::Text => Ok(json!(text)),
         Control::List => Ok(json!(text.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>())),
+        Control::Columns => Ok(json!(crate::look::parse_rulers(text))),
         Control::Toggle => Ok(json!(text == "true")),
         Control::Choice(options) => options.iter().find(|(v, _)| *v == text).map(|(v, _)| json!(v)).ok_or_else(|| "Choose one of the listed values".into()),
         Control::Number(min, max) => {

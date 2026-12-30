@@ -15,6 +15,8 @@ pub type Interceptor = Arc<dyn Fn(NativeHost, String, Vec<Value>) -> futures::fu
 pub struct Services {
     rt: Arc<tokio::runtime::Runtime>,
     host: NativeHost,
+    /// ---- languages that installed extensions bring (ui::ext_host)
+    languages: Arc<std::sync::RwLock<Vec<Arc<crate::udl::Udl>>>>,
     #[cfg(any(test, feature = "test-support"))]
     interceptor: Option<Interceptor>,
 }
@@ -31,6 +33,7 @@ impl Services {
         Ok(Self {
             rt: Arc::new(rt),
             host,
+            languages: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             interceptor: None,
         })
@@ -50,6 +53,14 @@ impl Services {
 
     pub fn host(&self) -> &NativeHost {
         &self.host
+    }
+
+    pub fn set_languages(&self, list: Vec<Arc<crate::udl::Udl>>) {
+        *self.languages.write().unwrap_or_else(|e| e.into_inner()) = list;
+    }
+
+    pub fn languages(&self) -> Vec<Arc<crate::udl::Udl>> {
+        self.languages.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Start the background parts of the services (file watcher).
@@ -83,6 +94,22 @@ impl Services {
     /// Blocking variant for start-up code and tests.
     pub fn call_blocking(&self, channel: &str, args: Vec<Value>) -> Res {
         self.rt.block_on(self.call(channel, args))
+    }
+}
+
+impl Services {
+    /// The app is closing: end shells, servers, debuggers and the extension host, which may tidy up first.
+    pub fn stop(&self) {
+        tm_term::kill_all();
+        tm_lsp::kill_all();
+        tm_remote::kill_all();
+        let tidy = async {
+            tm_ext::shutdown().await;
+            tm_git::dispose().await;
+        };
+        // a hanging extension must not keep the program open
+        let _ = self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(5), tidy).await });
+        tm_dap::dispose();
     }
 }
 

@@ -29,5 +29,25 @@ pub mod hot_exit;
 pub mod view;
 // ---- language servers
 pub mod lsp;
+pub mod lsp_actions;
+pub mod markdown;
+// ---- comparing and merging
+pub mod compare;
+// ---- what extensions add, and the command ids they use
+pub mod ext_points;
+pub mod monarch;
 // ---- the question box: names and encodings
 pub mod prompt;
+// ---- text commands, language modes, macros, user tools, outline, spelling and per-file rules
+pub mod file_rules;
+pub mod groups;
+pub mod keymap;
+pub mod languages;
+pub mod look;
+pub mod macros;
+pub mod menu;
+pub mod outline;
+pub mod spell_words;
+pub mod text;
+pub mod tooling;
+pub mod udl;

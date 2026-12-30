@@ -21,7 +21,7 @@ pub use watcher::run as run_watcher;
 
 const CHANNELS: &[&str] = &[
     "store:get", "store:set", "store:defaults", "store:export", "store:import", "fs:read", "fs:readChunk", "fs:write", "fs:writeBegin", "fs:writeChunk", "fs:writeEnd",
-    "fs:stat", "fs:list", "fs:readBytes", "fs:readText", "fs:mkdir", "fs:createFile", "fs:rename", "fs:trash", "fs:watch", "fs:templates", "fs:normalize",
+    "fs:stat", "fs:list", "fs:readBytes", "fs:patchBytes", "fs:readText", "fs:mkdir", "fs:createFile", "fs:rename", "fs:trash", "fs:watch", "fs:templates", "fs:normalize",
     "hotexit:write", "hotexit:remove", "hotexit:list", "hotexit:clearExcept",
 ];
 
@@ -194,6 +194,14 @@ async fn route<H: Host>(host: &H, channel: &str, a: Args<'_>) -> Res {
             let offset = a.val(1).as_f64().filter(|n| *n > 0.0).unwrap_or(0.0) as u64;
             let len = a.val(2).as_f64().filter(|n| *n > 0.0).unwrap_or(65536.0).min(MAX_READ_BYTES as f64) as usize;
             blocking(move || fsv::read_bytes(&p, offset, len)).await?.map(|b| bytes::encode(&b))
+        }
+        "fs:patchBytes" => {
+            let (dir, p) = (host.user_data().join("Backups"), nstr(&a, 0, "path")?.to_string());
+            let edits: Option<Vec<(u64, u8)>> = a.val(1).as_array().and_then(|l| l.iter().map(|e| Some((e[0].as_u64()?, u8::try_from(e[1].as_u64()?).ok()?))).collect());
+            let edits = edits.ok_or("Changes must be [offset, byte] pairs")?;
+            let opts = a.val(2);
+            let (seen, clear) = ((opts["mtime"].as_f64(), opts["size"].as_u64()), opts["clearReadonly"] == true);
+            blocking(move || fsv::patch_bytes(&dir, &p, &edits, seen, clear)).await?
         }
         "fs:readText" => {
             let (_, text) = do_read(host, nstr(&a, 0, "argument")?, &Value::Null).await?;

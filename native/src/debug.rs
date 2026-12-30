@@ -45,6 +45,12 @@ impl Breakpoint {
         Self { line, enabled: true, condition: None, hit_condition: None, log_message: None, verified: None }
     }
 
+    /// "if x > 1 · hits >= 5 · logs {x}": what is special about it.
+    pub fn details(&self) -> String {
+        let parts = [("if", &self.condition), ("hits", &self.hit_condition), ("logs", &self.log_message)];
+        parts.iter().filter_map(|(k, v)| Some(format!("{k} {}", v.as_ref()?))).collect::<Vec<_>>().join(" · ")
+    }
+
     fn wire(&self) -> Value {
         let mut m = Map::new();
         m.insert("line".into(), json!(self.line));
@@ -112,6 +118,16 @@ impl Breakpoints {
         if let Some(b) = self.by_file.get_mut(&key).and_then(|l| l.iter_mut().find(|b| b.line == line)) {
             b.enabled = on;
         }
+        key
+    }
+
+    /// Condition, hit count and log message of a breakpoint, which is set when there is none on the line yet.
+    pub fn update(&mut self, path: &str, b: Breakpoint) -> String {
+        let key = self.key(path);
+        let list = self.by_file.entry(key.clone()).or_default();
+        list.retain(|x| x.line != b.line);
+        list.push(b);
+        list.sort_by_key(|x| x.line);
         key
     }
 
@@ -314,6 +330,8 @@ pub struct VarRow {
     pub name: String,
     pub value: String,
     pub reference: i64,
+    /// The scope or value this one is in; 0 for a scope.
+    pub parent: i64,
     pub expanded: bool,
     pub is_scope: bool,
 }
@@ -648,7 +666,7 @@ impl DebugState {
         let mut out = vec![];
         for s in &self.scopes {
             let expanded = self.expanded.contains(&s.name);
-            out.push(VarRow { depth: 0, key: s.name.clone(), name: s.name.clone(), value: String::new(), reference: s.reference, expanded, is_scope: true });
+            out.push(VarRow { depth: 0, key: s.name.clone(), name: s.name.clone(), value: String::new(), reference: s.reference, parent: 0, expanded, is_scope: true });
             if expanded {
                 self.push_children(&mut out, s.reference, &s.name, 1);
             }
@@ -664,7 +682,7 @@ impl DebugState {
         for v in self.children.get(&reference).into_iter().flatten() {
             let k = format!("{key}{SEP}{}", v.name);
             let expanded = v.reference > 0 && self.expanded.contains(&k);
-            out.push(VarRow { depth, key: k.clone(), name: v.name.clone(), value: v.value.clone(), reference: v.reference, expanded, is_scope: false });
+            out.push(VarRow { depth, key: k.clone(), name: v.name.clone(), value: v.value.clone(), reference: v.reference, parent: reference, expanded, is_scope: false });
             if expanded {
                 self.push_children(out, v.reference, &k, depth + 1);
             }
@@ -743,12 +761,55 @@ pub fn preset_for(language: &str) -> &'static str {
     }
 }
 
-/// A new `.textmason/launch.json` holding the preset's configuration for this language.
-pub fn launch_file_for(language: &str) -> String {
-    let label = preset_for(language);
-    let cfg = tm_dap::config::launch_templates().into_iter().find(|(l, _)| *l == label).map(|(_, c)| c).unwrap_or_else(|| json!({}));
-    let body = serde_json::to_string_pretty(&json!({"version": "0.2.0", "configurations": [cfg]})).unwrap_or_default();
-    format!("{body}\n")
+/// The templates for a launch configuration, the ones for this language first. `presets` are those that can debug a
+/// single file without a launch.json.
+pub fn templates(language: &str, presets: bool) -> Vec<(&'static str, Value)> {
+    let mut out: Vec<_> = tm_dap::config::launch_templates().into_iter().filter(|(_, c)| !presets || c["adapter"].is_null()).collect();
+    let first = preset_for(language);
+    out.sort_by_key(|(l, _)| *l != first);
+    out
+}
+
+pub fn launch_file(config: &Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(&json!({"version": "0.2.0", "configurations": [config]})).unwrap_or_default())
+}
+
+/// The text of a launch.json with one more configuration at the end of its list; comments and layout stay.
+/// `None` when the text has no list.
+pub fn add_config(text: &str, config: &Value) -> Option<String> {
+    let end = text.rfind(']')?;
+    let before = text[..end].trim_end();
+    let empty = before.ends_with('[');
+    let body = serde_json::to_string_pretty(config).ok()?.lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n");
+    // a comma that is already there is not doubled
+    let comma = if empty || before.ends_with(',') { "" } else { "," };
+    Some(format!("{before}{comma}\n{body}\n  {}", &text[end..]))
+}
+
+/// The dotted expression under character `col` of a line, ending at the name there: `a.b` on the b of `a.b.c`. A caret
+/// just behind a name counts as on it. Returns the characters it covers.
+pub fn expression_at(line: &str, col: usize) -> Option<std::ops::Range<usize>> {
+    let c: Vec<char> = line.chars().collect();
+    let name = |i: usize| c.get(i).is_some_and(|x| x.is_alphanumeric() || *x == '_' || *x == '$');
+    let at = if name(col) { col } else { col.checked_sub(1).filter(|i| name(*i))? };
+    let end = (at..c.len()).find(|i| !name(*i)).unwrap_or(c.len());
+    let word = |mut i: usize| {
+        while i > 0 && name(i - 1) {
+            i -= 1;
+        }
+        i
+    };
+    let mut start = word(at);
+    loop {
+        let link = if start >= 1 && c[start - 1] == '.' { 1 } else if start >= 2 && c[start - 2..start] == ['-', '>'] { 2 } else { break };
+        let before = word(start - link);
+        if before == start - link {
+            break;
+        }
+        start = before;
+    }
+    // a number is not an expression to look up
+    (!c[start].is_ascii_digit()).then_some(start..end)
 }
 
 #[cfg(test)]

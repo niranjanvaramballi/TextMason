@@ -78,65 +78,6 @@ pub fn parse_diagnostics(list: &Value, m: &EditorModel) -> Vec<Diagnostic> {
     out
 }
 
-// ---- hover
-
-/// Hover contents (string, marked string, markup or a list of them) as plain text: this view has no Markdown renderer.
-pub fn hover_text(contents: &Value) -> String {
-    let parts: Vec<String> = match contents {
-        Value::Array(a) => a.iter().map(hover_text).collect(),
-        Value::String(s) => vec![plain(s)],
-        Value::Object(o) => match o.get("value").and_then(Value::as_str) {
-            Some(v) if o.get("kind").and_then(Value::as_str) == Some("markdown") => vec![plain(v)],
-            Some(v) => vec![v.trim().to_string()],
-            None => vec![],
-        },
-        _ => vec![],
-    };
-    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
-}
-
-/// Markdown without its marks. Text inside code fences is left alone.
-fn plain(md: &str) -> String {
-    let (mut out, mut code, mut blank) = (vec![], false, true);
-    for line in md.lines() {
-        if line.trim_start().starts_with("```") {
-            code = !code;
-            continue;
-        }
-        let text = if code { line.trim_end().to_string() } else { plain_line(line) };
-        if text.is_empty() && blank {
-            continue;
-        }
-        blank = text.is_empty();
-        out.push(text);
-    }
-    out.join("\n").trim_end().to_string()
-}
-
-fn plain_line(line: &str) -> String {
-    let t = line.trim_end().trim_start_matches('#').trim_start();
-    if t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '*' | '_')) {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut rest = t;
-    while let Some(c) = rest.chars().next() {
-        if let Some(r) = rest.strip_prefix("**").or_else(|| rest.strip_prefix('`')) {
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix('\\').filter(|r| r.starts_with(|c: char| c.is_ascii_punctuation())) {
-            out.extend(r.chars().next());
-            rest = &r[1..];
-        } else if let Some((label, after)) = rest.strip_prefix('[').and_then(|r| r.split_once("](")).filter(|(l, a)| !l.contains('[') && a.contains(')')) {
-            out.push_str(&label.replace('`', ""));
-            rest = after.split_once(')').map_or("", |(_, r)| r);
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out
-}
-
 // ---- locations
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,9 +149,19 @@ pub struct Insertion {
     pub text: String,
     /// Selected afterwards, relative to the start of `text`.
     pub select: Range<usize>,
+    /// The tab stops of a snippet in the order Tab visits them; `$0` is the last.
+    pub stops: Vec<Range<usize>>,
 }
 
 impl Completion {
+    /// A server's answer (or null) together with items from other sources, which never use the server's defaults.
+    pub fn with(doc: u64, answer: &Value, more: &Value, m: &EditorModel, asked_at: usize) -> Option<Self> {
+        let extra = Self::new(doc, more, m, asked_at);
+        let Some(mut c) = Self::new(doc, answer, m, asked_at) else { return extra };
+        c.items.extend(extra.into_iter().flat_map(|e| e.items));
+        c.refilter(m).then_some(c)
+    }
+
     /// `asked_at` is the caret the list was requested for; `m` may have changed since.
     pub fn new(doc: u64, answer: &Value, m: &EditorModel, asked_at: usize) -> Option<Self> {
         let list = answer.as_array().or_else(|| answer["items"].as_array())?;
@@ -291,25 +242,38 @@ impl Completion {
         let line = m.line(m.line_col(caret).0);
         let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
         let text = it.text.replace("\r\n", "\n").replace('\n', &format!("\n{indent}"));
-        let (text, select) = if it.snippet {
-            expand_snippet(&text)
+        let (text, select, stops) = if it.snippet {
+            let (t, stops) = expand_stops(&text);
+            let n = t.chars().count();
+            (t, stops.first().cloned().unwrap_or(n..n), stops)
         } else {
             let n = text.chars().count();
-            (text, n..n)
+            (text, n..n, vec![])
         };
-        Some(Insertion { before, after, text, select })
+        Some(Insertion { before, after, text, select, stops })
     }
 }
 
 /// Snippet text without its marks, and what to select: the first tab stop, or the end.
 pub fn expand_snippet(s: &str) -> (String, Range<usize>) {
+    let (text, stops) = expand_stops(s);
+    let end = text.chars().count();
+    (text, stops.into_iter().next().unwrap_or(end..end))
+}
+
+/// Snippet text without its marks, and its tab stops in the order Tab visits them.
+pub fn expand_stops(s: &str) -> (String, Vec<Range<usize>>) {
     let chars: Vec<char> = s.chars().collect();
     let (mut out, mut stops) = (vec![], vec![]);
     expand(&chars, 0, false, &mut out, &mut stops);
-    // $0 is where the caret ends up; it only counts when there is no other stop
-    let stop = stops.iter().filter(|(n, _)| *n > 0).min_by_key(|(n, _)| *n).or_else(|| stops.first());
-    let select = stop.map_or(out.len()..out.len(), |(_, r): &(u32, Range<usize>)| r.clone());
-    (out.into_iter().collect(), select)
+    // a number used twice is one stop: the first place in the text
+    stops.sort_by_key(|(n, r): &(u32, Range<usize>)| (*n == 0, *n, r.start));
+    stops.dedup_by_key(|(n, _)| *n);
+    // $0 is where the caret ends up, by default behind everything
+    if stops.last().is_some_and(|(n, _)| *n > 0) {
+        stops.push((0, out.len()..out.len()));
+    }
+    (out.into_iter().collect(), stops.into_iter().map(|s| s.1).collect())
 }
 
 /// Copies `c` from `i` on; inside a placeholder up to its closing brace. Returns the next index.

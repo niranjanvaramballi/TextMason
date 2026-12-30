@@ -126,9 +126,9 @@ fn code_extensions_ask_for_permissions_and_report_missing_node(cx: &mut TestAppC
     let request = |rid: u64, method: &str, params: Value| tm_core::Host::emit(&host, "ext:event", json!({ "type": "request", "rid": rid, "ext": "me.runner", "method": method, "params": params }));
     request(1, "message.show", json!({ "severity": "info", "message": "hello", "items": [] }));
     request(2, "clipboard.write", json!({ "text": "from ext" }));
-    request(3, "quickPick", json!({ "items": [] }));
+    request(3, "nope.method", json!({}));
     wait_for(cx, "answers", |_| answers.lock().unwrap().len() == 3);
-    assert!(r.status(cx).contains("me.runner: hello"));
+    assert!(r.status(cx).contains("Runner: hello"));
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("from ext"));
     assert!(answers.lock().unwrap().iter().any(|a| a[0] == 3 && a[1]["error"].as_str().unwrap().contains("not available")));
 

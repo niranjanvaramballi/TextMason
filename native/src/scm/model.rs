@@ -129,34 +129,27 @@ pub struct Progress {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitPlan {
     pub message: String,
-    /// Stage everything first (nothing was staged); the view asks before doing so.
+    /// Stage everything first.
     pub all: bool,
-    pub push: bool,
+    /// Nothing is staged: ask before staging everything.
+    pub ask: bool,
+    pub amend: bool,
+    pub signoff: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PromptKind {
-    Askpass { id: u64, secret: bool },
-    SwitchBranch,
-    CreateBranch,
+pub struct Stash {
+    pub index: u64,
+    pub name: String,
+    pub message: String,
 }
 
-/// A small modal: a text field, and for branch switching a filtered list below it.
+/// The credentials prompt.
 pub struct Prompt {
-    pub kind: PromptKind,
+    pub id: u64,
+    pub secret: bool,
     pub title: String,
     pub input: EditorModel,
-    pub items: Vec<String>,
-    pub shown: Vec<usize>,
-    pub selected: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// `git:askpassReply`; `None` cancels the prompt (Git then fails the operation).
-    Askpass { id: u64, answer: Option<String> },
-    Checkout(String),
-    Create(String),
 }
 
 impl Prompt {
@@ -164,69 +157,13 @@ impl Prompt {
     pub fn askpass(payload: &Value) -> Option<Self> {
         let id = payload["id"].as_u64()?;
         let title = payload["prompt"].as_str().unwrap_or("Git needs a password").trim().to_string();
-        let secret = payload["secret"].as_bool().unwrap_or(true);
-        Some(Self { kind: PromptKind::Askpass { id, secret }, title, input: EditorModel::default(), items: vec![], shown: vec![], selected: 0 })
-    }
-
-    /// Switch Branch: local branches first, then remote ones; the current branch is left out.
-    pub fn switch_branch(branches: &Value) -> Self {
-        let list = branches.as_array().map(Vec::as_slice).unwrap_or_default();
-        let mut local: Vec<String> = vec![];
-        let mut remote: Vec<String> = vec![];
-        for b in list {
-            let (Some(name), current, is_remote) = (b["name"].as_str(), b["current"].as_bool().unwrap_or(false), b["remote"].as_bool().unwrap_or(false)) else { continue };
-            if current {
-                continue;
-            }
-            if is_remote { remote.push(name.to_string()) } else { local.push(name.to_string()) }
-        }
-        local.extend(remote);
-        let mut p = Self { kind: PromptKind::SwitchBranch, title: "Switch to branch".into(), input: EditorModel::default(), items: local, shown: vec![], selected: 0 };
-        p.refilter();
-        p
-    }
-
-    pub fn create_branch() -> Self {
-        Self { kind: PromptKind::CreateBranch, title: "Name of the new branch (created from the current one)".into(), input: EditorModel::default(), items: vec![], shown: vec![], selected: 0 }
-    }
-
-    pub fn is_secret(&self) -> bool {
-        matches!(self.kind, PromptKind::Askpass { secret: true, .. })
-    }
-
-    pub fn refilter(&mut self) {
-        let titles: Vec<&str> = self.items.iter().map(String::as_str).collect();
-        self.shown = crate::workspace::filter(&titles, &self.input.text());
-        self.selected = 0;
-    }
-
-    pub fn move_selection(&mut self, down: bool) {
-        let n = self.shown.len().max(1);
-        self.selected = if down { (self.selected + 1) % n } else { (self.selected + n - 1) % n };
-    }
-
-    /// Enter: the answer, or `None` when there is nothing to accept (empty name, no matching branch).
-    pub fn accept(&self) -> Option<Answer> {
-        let text = self.input.text();
-        match self.kind {
-            PromptKind::Askpass { id, .. } => Some(Answer::Askpass { id, answer: Some(text) }),
-            PromptKind::SwitchBranch => self.shown.get(self.selected).and_then(|&i| self.items.get(i)).map(|b| Answer::Checkout(b.clone())),
-            PromptKind::CreateBranch => Some(text.trim().to_string()).filter(|t| !t.is_empty()).map(Answer::Create),
-        }
-    }
-
-    /// Escape: credential prompts must still be answered (with "cancel") so Git does not wait forever.
-    pub fn cancel(&self) -> Option<Answer> {
-        match self.kind {
-            PromptKind::Askpass { id, .. } => Some(Answer::Askpass { id, answer: None }),
-            _ => None,
-        }
+        Some(Self { id, secret: payload["secret"].as_bool().unwrap_or(true), title, input: EditorModel::default() })
     }
 
     /// What the field shows: dots for secrets.
     pub fn display_text(&self) -> String {
         let t = self.input.text();
-        if self.is_secret() { "•".repeat(t.chars().count()) } else { t }
+        if self.secret { "•".repeat(t.chars().count()) } else { t }
     }
 }
 
@@ -255,6 +192,9 @@ pub struct ScmModel {
     pub repo: Option<Repo>,
     pub status: Status,
     pub message: EditorModel,
+    pub amend: bool,
+    pub signoff: bool,
+    pub stashes: Vec<Stash>,
     pub selected: Option<(Group, String)>,
     pub progress: BTreeMap<u64, Progress>,
     pub error: Option<String>,
@@ -278,6 +218,7 @@ impl ScmModel {
         self.root = None;
         self.repo = None;
         self.status = Status::default();
+        self.stashes.clear();
         self.selected = None;
         true
     }
@@ -377,17 +318,25 @@ impl ScmModel {
         Some(format!("{}/{}", root.trim_end_matches(['/', '\\']), rel))
     }
 
-    pub fn commit_plan(&self, push: bool) -> Result<CommitPlan, String> {
+    pub fn apply_stashes(&mut self, v: &Value) {
+        let list = v.as_array().into_iter().flatten();
+        self.stashes = list.filter_map(|s| Some(Stash { index: s["index"].as_u64()?, name: s["ref"].as_str()?.into(), message: s["message"].as_str().unwrap_or_default().into() })).collect();
+    }
+
+    /// What Commit should do. `all` stages everything without asking.
+    pub fn commit_plan(&self, all: bool, amend: bool) -> Result<CommitPlan, String> {
         let message = self.message.text();
-        if message.trim().is_empty() {
+        let amend = amend || self.amend;
+        if message.trim().is_empty() && !amend {
             return Err("Type a commit message first.".into());
         }
         let staged = !self.status.files(Group::Staged).is_empty();
         let changed = [Group::Changes, Group::Untracked].iter().any(|g| !self.status.files(*g).is_empty());
-        if !staged && !changed {
+        if !staged && !changed && !amend {
             return Err("There are no changes to commit.".into());
         }
-        Ok(CommitPlan { message, all: !staged, push })
+        let ask = !staged && !amend && !all;
+        Ok(CommitPlan { message, all: all || ask, ask, amend, signoff: self.signoff })
     }
 
     /// The question asked before discarding: (message, detail).

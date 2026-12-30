@@ -81,6 +81,8 @@ impl Workbench {
 
     /// New settings are in effect: apply what the native app uses to everything that is already open.
     pub(super) fn settings_changed(&mut self, values: Value, cx: &mut Context<Self>) {
+        // ---- view settings and what the editor commands read (ui::editing)
+        self.editing_settings(&values);
         self.apply_theme_setting(&values);
         self.state.font_size = crate::view::font_size(&values);
         self.lsp_setting_changed(values["lsp.enabled"].as_bool().unwrap_or(true), cx);
@@ -99,9 +101,14 @@ impl Workbench {
         cx.notify();
     }
 
-    fn apply_theme_setting(&mut self, values: &Value) {
+    pub(super) fn apply_theme_setting(&mut self, values: &Value) {
+        // ---- a colour theme of an extension (ui::ext_host)
+        if let Some(t) = values["workbench.theme"].as_str().and_then(|id| self.ext_theme(id)) {
+            self.state.theme = t;
+            return;
+        }
         let dark = wants_dark(values["workbench.theme"].as_str().unwrap_or("textmason-dark"), self.features.os_dark);
-        if dark != self.state.theme.dark {
+        if dark != self.state.theme.dark || self.state.theme.name == "extension" {
             self.state.theme = if dark { Theme::dark() } else { Theme::light() };
         }
     }

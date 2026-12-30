@@ -6,6 +6,7 @@ use super::find::{self, FindOptions};
 use super::selection::{normalize, Selection};
 use super::text::{self, class, CharClass};
 use ropey::Rope;
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +49,7 @@ pub struct TextChange {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Typing,
     Other,
 }
@@ -88,9 +89,9 @@ pub enum Motion {
 }
 
 pub struct EditorModel {
-    rope: Rope,
-    sels: Vec<Selection>,
-    primary: usize,
+    pub(super) rope: Rope,
+    pub(super) sels: Vec<Selection>,
+    pub(super) primary: usize,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
     next_id: u64,
@@ -98,11 +99,16 @@ pub struct EditorModel {
     /// State id before the oldest remembered undo step (it moves on when old steps are dropped).
     base_id: u64,
     /// Breaks typing-merge in the undo history after a caret move.
-    seal: bool,
+    pub(super) seal: bool,
     byte_edits: Vec<ByteEdit>,
     changes: Vec<TextChange>,
     pub tab_size: usize,
     pub insert_spaces: bool,
+    /// Edits, undo and redo do nothing; `refused` remembers that one was tried.
+    pub read_only: bool,
+    refused: bool,
+    /// Undo steps there were when [`Self::begin_group`] was called.
+    group: Option<u64>,
 }
 
 impl Default for EditorModel {
@@ -127,7 +133,15 @@ impl EditorModel {
             changes: vec![],
             tab_size: 4,
             insert_spaces: true,
+            read_only: false,
+            refused: false,
+            group: None,
         }
+    }
+
+    /// Was an edit refused since the last call because the text is read-only?
+    pub fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
     }
 
     // ---- reading
@@ -742,12 +756,12 @@ impl EditorModel {
                 .flat_map(|(l, t)| {
                     let at = count(text::indent_of(t));
                     let body = t.trim_start();
-                    let open = count(style.open) + usize::from(body[style.open.len()..].starts_with(' '));
+                    let open = count(&style.open) + usize::from(body[style.open.len()..].starts_with(' '));
                     let mut e = vec![Edit::new(self.pos(*l, at)..self.pos(*l, at + open), "")];
                     if !style.close.is_empty() {
                         let end = count(t.trim_end());
                         let inner = &t.trim_end()[..t.trim_end().len() - style.close.len()];
-                        let close = count(style.close) + usize::from(inner.ends_with(' ') && count(inner) > at + open);
+                        let close = count(&style.close) + usize::from(inner.ends_with(' ') && count(inner) > at + open);
                         e.push(Edit::new(self.pos(*l, end - close)..self.pos(*l, end), ""));
                     }
                     e
@@ -770,7 +784,7 @@ impl EditorModel {
         self.transact(edits, None, Kind::Other);
     }
 
-    fn touched_lines(&self) -> Vec<usize> {
+    pub(super) fn touched_lines(&self) -> Vec<usize> {
         let mut lines = vec![];
         for s in &self.sels {
             let (a, _) = self.line_col(s.start());
@@ -864,6 +878,9 @@ impl EditorModel {
     // ---- history
 
     pub fn undo(&mut self) -> bool {
+        if self.refuse() {
+            return false;
+        }
         let Some(e) = self.undo.pop() else { return false };
         for c in e.changes.iter().rev() {
             self.apply_raw(&c.inverse);
@@ -874,6 +891,9 @@ impl EditorModel {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.refuse() {
+            return false;
+        }
         let Some(e) = self.redo.pop() else { return false };
         for c in &e.changes {
             self.apply_raw(&c.edits);
@@ -883,12 +903,46 @@ impl EditorModel {
         true
     }
 
+    fn refuse(&mut self) -> bool {
+        self.refused |= self.read_only;
+        self.read_only
+    }
+
+    /// Undo until the text is as it was last saved.
+    pub fn undo_to_saved(&mut self) {
+        while self.is_dirty() && self.undo() {}
+    }
+
+    /// Everything until [`Self::end_group`] becomes one undo step.
+    pub fn begin_group(&mut self) {
+        self.group = Some(self.state_id());
+        self.seal = true;
+    }
+
+    pub fn end_group(&mut self) {
+        let Some(start) = self.group.take() else { return };
+        // the first step after the one that was last then; undoing past it leaves nothing to join
+        let from = if start == self.base_id { 0 } else { self.undo.iter().position(|e| e.id == start).map_or(self.undo.len(), |i| i + 1) };
+        self.seal = true;
+        if self.undo.len() < from + 2 {
+            return;
+        }
+        let mut steps = self.undo.split_off(from).into_iter();
+        if let Some(mut whole) = steps.next() {
+            for e in steps {
+                whole.changes.extend(e.changes);
+                (whole.id, whole.after, whole.kind) = (e.id, e.after, Kind::Other);
+            }
+            self.undo.push(whole);
+        }
+    }
+
     fn restore(&mut self, sels: &[Selection]) {
         self.set_selections(sels.to_vec(), sels.len().saturating_sub(1));
     }
 
     /// Edits given per selection as (range, text, caret offset inside text); the new carets follow the shifted text.
-    fn edit_with_carets(&mut self, mut edits: Vec<(Range<usize>, String, usize)>, kind: Kind) {
+    pub(super) fn edit_with_carets(&mut self, mut edits: Vec<(Range<usize>, String, usize)>, kind: Kind) {
         edits.sort_by_key(|e| (e.0.start, e.0.end));
         let mut merged: Vec<(Range<usize>, String, usize)> = vec![];
         for (r, t, c) in edits {
@@ -914,9 +968,9 @@ impl EditorModel {
 
     /// Apply non-overlapping edits (original coordinates) as one undo step. Without explicit selections the current
     /// ones are carried through the edits.
-    fn transact(&mut self, mut edits: Vec<Edit>, after: Option<Vec<Selection>>, kind: Kind) {
+    pub(super) fn transact(&mut self, mut edits: Vec<Edit>, after: Option<Vec<Selection>>, kind: Kind) {
         edits.retain(|e| !(e.range.is_empty() && e.text.is_empty()));
-        if edits.is_empty() {
+        if edits.is_empty() || self.refuse() {
             return;
         }
         edits.sort_by_key(|e| e.range.start);
@@ -1013,17 +1067,17 @@ struct LineBlock {
 }
 
 /// What starts (and, where a language has no line comments, ends) a commented line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommentStyle {
-    pub open: &'static str,
-    pub close: &'static str,
+    pub open: Cow<'static, str>,
+    pub close: Cow<'static, str>,
 }
 
 impl CommentStyle {
     /// By file name, because comments are useful in many more languages than are highlighted.
     pub fn for_file(name: &str) -> Option<Self> {
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
-        let line = |open| Some(Self { open, close: "" });
+        let line = |open: &'static str| Some(Self { open: open.into(), close: "".into() });
         match name.rsplit_once('.').map_or(name.as_str(), |(_, e)| e) {
             "rs" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" | "java" | "json" | "jsonc" | "code-workspace" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "cs" | "go" | "swift" | "kt" | "kts"
             | "scala" | "dart" | "php" | "scss" | "less" | "proto" | "groovy" | "gradle" | "zig" => line("//"),
@@ -1034,15 +1088,15 @@ impl CommentStyle {
             "bat" | "cmd" => line("rem"),
             "tex" | "erl" => line("%"),
             "vim" => line("\""),
-            "html" | "htm" | "xml" | "svg" | "vue" | "xaml" | "csproj" | "md" | "markdown" | "mdx" | "plist" => Some(Self { open: "<!--", close: "-->" }),
-            "css" => Some(Self { open: "/*", close: "*/" }),
+            "html" | "htm" | "xml" | "svg" | "vue" | "xaml" | "csproj" | "md" | "markdown" | "mdx" | "plist" => Some(Self { open: "<!--".into(), close: "-->".into() }),
+            "css" => Some(Self { open: "/*".into(), close: "*/".into() }),
             _ => None,
         }
     }
 
     fn is_commented(&self, line: &str) -> bool {
         let t = line.trim();
-        t.starts_with(self.open) && (self.close.is_empty() || (t.ends_with(self.close) && t.len() >= self.open.len() + self.close.len()))
+        t.starts_with(&*self.open) && (self.close.is_empty() || (t.ends_with(&*self.close) && t.len() >= self.open.len() + self.close.len()))
     }
 }
 
