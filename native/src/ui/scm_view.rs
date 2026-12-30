@@ -39,7 +39,7 @@ impl ScmPanel {
         let prompt_view = cx.new(|cx| PromptView::new(me, wf, cx));
         let back = workbench_focus.clone();
         let intercept = cx.intercept_keystrokes(move |e, window, cx| {
-            if e.context_stack.iter().any(|c| c.contains(COMMIT_BOX)) && !super::text_input::field_keeps(&e.keystroke, cfg!(target_os = "macos")) {
+            if e.context_stack.iter().any(|c| c.contains(COMMIT_BOX)) && !super::text_input::field_keeps(&e.keystroke, crate::keymap::MAC) {
                 window.focus(&back, cx);
             }
         });
@@ -514,7 +514,7 @@ impl Render for ScmPanel {
                     );
                 }
                 let focused = self.message_focus.is_focused(window);
-                let mac = cfg!(target_os = "macos");
+                let mac = crate::keymap::MAC;
                 let placeholder = format!("Message ({}Enter to commit on \"{}\")", if mac { "⌘" } else { "Ctrl+" }, st.branch);
                 let message = field_keys(
                     div()

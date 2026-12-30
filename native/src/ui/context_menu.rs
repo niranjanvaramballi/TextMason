@@ -39,7 +39,7 @@ impl Workbench {
             }
         }
         self.close_completion();
-        let table = actions::palette(cfg!(target_os = "macos"));
+        let table = actions::palette(crate::keymap::MAC);
         let mut entries: Vec<Entry> = EDITOR
             .iter()
             .map(|title| {

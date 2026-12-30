@@ -4,6 +4,10 @@
 use crate::ui::actions::{key_for_platform, table};
 use serde_json::{json, Value};
 
+/// Whether this system uses the Mac keys (Cmd). Automated tests press the PC keys on every system; the Mac table has
+/// its own tests, which also run everywhere.
+pub const MAC: bool = cfg!(target_os = "macos") && !cfg!(any(test, feature = "test-support"));
+
 /// Characters typed with Shift on a US keyboard, which some systems report instead of the key.
 const SHIFTED: [(char, char); 21] = [
     ('[', '{'), (']', '}'), ('\\', '|'), (';', ':'), ('\'', '"'), (',', '<'), ('.', '>'), ('/', '?'), ('`', '~'), ('-', '_'), ('=', '+'),
@@ -170,6 +174,17 @@ mod tests {
         let changed = with_change(&json!([]), "file.save", &["ctrl-s".into()], "Ctrl+Shift+9", false);
         assert_eq!(keys_of(&changed, "File: Save"), ["ctrl-shift-9"]);
         assert_eq!(macro_keys(&json!([{ "key": "Ctrl+9", "command": "macro.run.x" }]), false), [("ctrl-9".to_string(), "macro.run.x".to_string())]);
+    }
+
+    #[test]
+    fn mac_keys_and_changes_to_them() {
+        let keys = |o: &Value, title: &str| effective(o, true).into_iter().find(|(t, _)| *t == title).unwrap().1;
+        for (title, key) in [("File: Save", "cmd-s"), ("File: New File", "cmd-n"), ("Edit: Undo", "cmd-z"), ("Find: Replace", "cmd-alt-f"), ("Go: Go to End of File", "cmd-down")] {
+            assert_eq!(keys(&json!([]), title)[0], key, "{title}");
+        }
+        // "Ctrl" in the shared file means Cmd here, and the Control key has a name of its own
+        let o = json!([{ "key": "Ctrl+S", "command": "text.upper" }, { "key": "MacCtrl+S", "command": "file.save" }]);
+        assert_eq!((keys(&o, "Case: UPPERCASE")[0].as_str(), keys(&o, "File: Save")), ("cmd-s", vec!["ctrl-s".to_string()]));
     }
 
     #[test]

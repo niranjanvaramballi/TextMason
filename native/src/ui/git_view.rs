@@ -837,7 +837,7 @@ impl Workbench {
 
     /// All Git commands in one list.
     pub fn git_more(&mut self, cx: &mut Context<Self>) {
-        let commands: Vec<_> = super::actions::palette(cfg!(target_os = "macos")).into_iter().filter(|(title, ..)| title.starts_with("Git: ")).collect();
+        let commands: Vec<_> = super::actions::palette(crate::keymap::MAC).into_iter().filter(|(title, ..)| title.starts_with("Git: ")).collect();
         self.flow(cx, move |f| async move {
             let items = commands.iter().enumerate().map(|(i, (title, keys, _))| PickItem::new(&title["Git: ".len()..], keys.clone(), i)).collect();
             let i = f.pick("Git command", items).await?.value.as_u64()? as usize;

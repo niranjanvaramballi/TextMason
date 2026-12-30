@@ -275,7 +275,7 @@ impl Workbench {
             }
             Page::Shortcuts => {
                 // ---- shortcuts of the user's own (ui::stores)
-                let mac = cfg!(target_os = "macos");
+                let mac = crate::keymap::MAC;
                 let standard = crate::keymap::effective(&Value::Null, mac);
                 let own = crate::keymap::effective(&self.ed.stores.keys, mac);
                 let changed = |title: &str| standard.iter().zip(&own).any(|(a, b)| a.0 == title && a.1 != b.1);

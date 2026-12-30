@@ -84,7 +84,7 @@ impl QuickPick {
         let me = field.clone();
         let intercept = cx.intercept_keystrokes(move |e, window, cx| {
             // like a dialog: workbench shortcuts wait until the list is answered
-            if me.focus_handle(cx).is_focused(window) && !field_keeps(&e.keystroke, cfg!(target_os = "macos")) {
+            if me.focus_handle(cx).is_focused(window) && !field_keeps(&e.keystroke, crate::keymap::MAC) {
                 cx.stop_propagation();
             }
         });

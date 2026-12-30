@@ -82,7 +82,7 @@ impl Workbench {
 
     /// The contributions changed: put them where the editor looks for them.
     pub(super) fn ext_apply(&mut self, answer: &Value, cx: &mut Context<Self>) {
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         let own: Vec<String> = actions::table().iter().flat_map(|c| c.1).filter_map(|k| actions::key_for_platform(k, mac)).collect();
         let c = read(answer, &own, mac);
         for p in &c.problems {
@@ -112,7 +112,7 @@ impl Workbench {
 
     pub(super) fn rebind_keys(&mut self, extra: Vec<KeyBinding>, cx: &mut Context<Self>) {
         // ---- with the shortcuts of the user's own (ui::stores)
-        let own = actions::bindings(&self.ed.stores.keys, cfg!(target_os = "macos"), cx);
+        let own = actions::bindings(&self.ed.stores.keys, crate::keymap::MAC, cx);
         cx.clear_key_bindings();
         cx.bind_keys(own);
         cx.bind_keys(extra);
@@ -124,7 +124,7 @@ impl Workbench {
 
     /// The command palette lists TextMason's commands and then those of extensions.
     pub(super) fn update_palette(&mut self) {
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         let extra = self.tools.ext.contributions.commands.iter().filter(|c| c.in_palette).map(|c| (c.title.clone(), c.keys.first().map(|k| actions::pretty_key(k, mac)).unwrap_or_default(), c.id.clone())).collect();
         self.set_extension_commands(extra);
     }
@@ -137,7 +137,7 @@ impl Workbench {
     /// (label, keys, action) of the entries extensions add to the editor's menu.
     pub(super) fn ext_menu(&self) -> Vec<(String, String, Box<dyn Action>)> {
         let c = &self.tools.ext.contributions;
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         c.editor_menu
             .iter()
             .filter_map(|(_, id)| {

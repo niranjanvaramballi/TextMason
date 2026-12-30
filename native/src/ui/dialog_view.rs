@@ -46,7 +46,7 @@ impl DialogView {
         let intercept = cx.intercept_keystrokes(move |e, window, cx| {
             // the dialog is modal: workbench shortcuts do nothing until it is answered
             let modal = view.upgrade().is_some_and(|v| v.read(cx).has_keyboard(window, cx));
-            if modal && !field_keeps(&e.keystroke, cfg!(target_os = "macos")) {
+            if modal && !field_keeps(&e.keystroke, crate::keymap::MAC) {
                 cx.stop_propagation();
             }
         });

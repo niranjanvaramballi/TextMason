@@ -52,7 +52,7 @@ impl TextField {
         let intercept = workbench_focus.map(|back| {
             let me = focus_handle.clone();
             cx.intercept_keystrokes(move |e, window, cx| {
-                if me.is_focused(window) && !field_keeps(&e.keystroke, cfg!(target_os = "macos")) {
+                if me.is_focused(window) && !field_keeps(&e.keystroke, crate::keymap::MAC) {
                     window.focus(&back, cx);
                 }
             })

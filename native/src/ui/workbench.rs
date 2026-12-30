@@ -56,7 +56,7 @@ pub struct Workbench {
 
 impl Workbench {
     pub fn new(services: Services, events: futures::channel::mpsc::UnboundedReceiver<crate::host::Event>, cx: &mut Context<Self>) -> Self {
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         let palette = own_commands(&super::editing::load_store(&services, "keybindings"), mac);
         let mut state = State::new(vec![]);
         state.set_command_titles(palette.iter().map(|(t, _, _)| t.to_string()).collect());
@@ -143,7 +143,7 @@ impl Workbench {
 
     /// ---- the command palette after a change of the extensions: (title, keys, command id) (ui::ext_host)
     pub(super) fn set_extension_commands(&mut self, extra: Vec<(String, String, String)>) {
-        self.palette = own_commands(&self.ed.stores.keys, cfg!(target_os = "macos"));
+        self.palette = own_commands(&self.ed.stores.keys, crate::keymap::MAC);
         self.palette.extend(extra.into_iter().map(|(title, keys, id)| -> PaletteEntry { (title.into(), keys, std::rc::Rc::new(move || Box::new(super::ext_host::RunExtensionCommand(id.clone())) as Box<dyn Action>)) }));
         self.state.set_command_titles(self.palette.iter().map(|(t, _, _)| t.to_string()).collect());
     }
@@ -412,7 +412,7 @@ impl Workbench {
         let bar = div().h(px(30.)).flex_none().flex().items_center().bg(hex(t.title_bg)).border_b_1().border_color(hex(t.border)).text_color(hex(t.muted)).text_size(px(12.));
         let title = div().flex_1().min_w_0().flex().justify_center().overflow_hidden().whitespace_nowrap().child(self.title());
         // ---- on macOS the menus are at the top of the screen (ui::menu_bar)
-        if cfg!(target_os = "macos") { bar.child(title) } else { bar.px_1().child(self.menu_bar_labels(t, cx)).child(title) }
+        if crate::keymap::MAC { bar.child(title) } else { bar.px_1().child(self.menu_bar_labels(t, cx)).child(title) }
     }
 
     fn activity_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {

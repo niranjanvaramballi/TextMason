@@ -80,7 +80,7 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
     let services = Services::new(host).map_err(|e| format!("Could not start the service runtime: {e}"))?;
     services.start();
     gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
-        cx.bind_keys(actions::key_bindings(cfg!(target_os = "macos"), cx));
+        cx.bind_keys(actions::key_bindings(crate::keymap::MAC, cx));
         // ---- everything the services started ends with the app
         let svc = services.clone();
         cx.on_app_quit(move |_| {

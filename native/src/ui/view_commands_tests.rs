@@ -112,7 +112,9 @@ fn zoom_panels_and_statistics(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-- ctrl-- ctrl--");
     assert!(height(cx) < normal);
     let at = wb.read_with(cx, |w, _| w.layout.as_ref().unwrap().bounds.center());
-    cx.simulate_event(ScrollEvent { position: at, delta: ScrollDelta::Lines(point(0., 1.)), modifiers: Modifiers::control(), ..Default::default() });
+    // Cmd on macOS, Ctrl elsewhere
+    let modifiers = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    cx.simulate_event(ScrollEvent { position: at, delta: ScrollDelta::Lines(point(0., 1.)), modifiers, ..Default::default() });
     cx.run_until_parked();
     wb.read_with(cx, |w, _| assert_eq!(w.state.look.zoom, 0));
     cx.simulate_keystrokes("ctrl-= ctrl-0");

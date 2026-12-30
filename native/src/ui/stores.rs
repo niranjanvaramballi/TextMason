@@ -156,7 +156,7 @@ impl Workbench {
 
     /// The keys of every command: (title, keys as people read them).
     pub(super) fn shortcuts(&self) -> Vec<(&'static str, String)> {
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         keymap::effective(&self.ed.stores.keys, mac).into_iter().filter(|(t, _)| !t.is_empty()).map(|(t, keys)| (t, keys.iter().map(|k| actions::pretty_key(k, mac)).collect::<Vec<_>>().join(", "))).collect()
     }
 
@@ -192,7 +192,7 @@ impl Workbench {
                     keys.clear();
                 }
                 let m = key.modifiers;
-                let on = [(m.control, "ctrl-"), (m.alt, "alt-"), (m.shift, "shift-"), (m.platform, if cfg!(target_os = "macos") { "cmd-" } else { "super-" })];
+                let on = [(m.control, "ctrl-"), (m.alt, "alt-"), (m.shift, "shift-"), (m.platform, if crate::keymap::MAC { "cmd-" } else { "super-" })];
                 keys.push(on.iter().filter(|(on, _)| *on).map(|(_, n)| *n).collect::<String>() + &key.key);
             }
         }
@@ -203,7 +203,7 @@ impl Workbench {
     }
 
     pub fn set_shortcut(&mut self, title: &'static str, key: &str, cx: &mut Context<Self>) {
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keymap::MAC;
         let Some(id) = crate::menu::id_of(title) else { return };
         let effective = keymap::effective(&self.ed.stores.keys, mac);
         let now = effective.iter().find(|(t, _)| *t == title).map(|(_, k)| k.clone()).unwrap_or_default();
