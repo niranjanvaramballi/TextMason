@@ -154,6 +154,40 @@ pub fn is_own_write(p: &str, s: &Sig) -> bool {
     own_writes().lock().unwrap_or_else(|e| e.into_inner()).get(&norm(p)).is_some_and(|(m, size)| s.exists && (m - s.mtime).abs() < 2.0 && *size == s.size)
 }
 
+fn saving() -> &'static Mutex<HashMap<String, u32>> {
+    static S: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Held while a file is being saved. The new bytes are on disk before the save is recorded as ours (syncing a slow or
+/// network disk can take seconds), so the watcher leaves the file alone until this is dropped.
+pub(crate) struct Saving(String);
+
+impl Saving {
+    pub(crate) fn begin(p: &str) -> Saving {
+        let key = norm(p);
+        *saving().lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default() += 1;
+        Saving(key)
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        let mut m = saving().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// `key` is a path already passed through [`norm`].
+pub(crate) fn is_saving(key: &str) -> bool {
+    saving().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
+}
+
 // ---- chunked transfers
 
 fn pending_reads() -> &'static Mutex<HashMap<String, Vec<String>>> {
@@ -521,6 +555,7 @@ pub fn write(backup_dir: &Path, p: &str, text: &str, opts: &WriteOpts) -> Result
             return Ok(json!({ "ok": false, "error": code_of(&e), "message": e.to_string() }));
         }
     }
+    let _saving = Saving::begin(p); // until the save has been recorded below
     let atomic = !exists || backup_file.is_none();
     let result = with_retries(
         || if atomic { write_atomic(path, &bytes) } else { write_in_place(path, &bytes) },
