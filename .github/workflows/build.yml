@@ -63,6 +63,8 @@ jobs:
   # that must not hold the others back. Each system's own app tests still gate its installers.
   uat:
     needs: test
+    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
+    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -122,6 +124,8 @@ jobs:
           if-no-files-found: ignore
   uat-mac:
     needs: test
+    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
+    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
     timeout-minutes: 60
     strategy:
       matrix:
@@ -248,6 +252,8 @@ jobs:
   # Intel Macs get their own machines, so a shortage of one kind doesn't hold back the other
   uat-mac-intel:
     needs: test
+    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
+    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
     timeout-minutes: 90
     strategy:
       matrix:
