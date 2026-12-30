@@ -87,6 +87,7 @@ impl Workbench {
     pub fn ext_load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let m = &mut self.features.ext.model;
         if m.market_busy {
+            m.market_again = Some(refresh || m.market_again == Some(true));
             return;
         }
         m.market_busy = true;
@@ -103,6 +104,9 @@ impl Workbench {
                 }
                 // the index also tells which installed extensions have an update
                 this.ext_refresh(cx);
+                if let Some(refresh) = this.features.ext.model.market_again.take() {
+                    this.ext_load_market(refresh, cx);
+                }
                 cx.notify();
             });
         })

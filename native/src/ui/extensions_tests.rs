@@ -82,7 +82,11 @@ fn marketplace_install_update_disable_and_uninstall(cx: &mut TestAppContext) {
     r.wait(cx, "uninstalled", |w, _| w.features.ext.model.list.is_empty() && w.features.ext.model.selected.is_none());
 
     // the index server is not reachable: the saved list stays, marked as offline
-    r.wb.update(cx, |w, cx| w.ext_load_market(true, cx));
+    // (Refresh is not lost when the list is just being loaded)
+    r.wb.update(cx, |w, cx| {
+        w.ext_load_market(false, cx);
+        w.ext_load_market(true, cx);
+    });
     r.wait(cx, "offline list", |w, _| w.features.ext.model.market.as_ref().is_some_and(|m| m.offline.is_some() && m.cards.len() == 2));
 }
 

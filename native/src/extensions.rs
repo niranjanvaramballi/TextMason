@@ -194,6 +194,8 @@ pub struct ExtModel {
     pub market: Option<Market>,
     pub market_error: Option<String>,
     pub market_busy: bool,
+    /// Asked for again while it was loading (`true`: from the network); loaded once more afterwards.
+    pub market_again: Option<bool>,
     /// Ids being downloaded.
     pub installing: HashSet<String>,
     /// Why extensions with code cannot run (Node.js missing or too old).
