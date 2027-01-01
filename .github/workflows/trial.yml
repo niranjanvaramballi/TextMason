@@ -1,11 +1,10 @@
+# Trial of the 0.4.0 installers. Keeps them as build artifacts only.
 # Tests, packages, tries every installer on a machine of its system (upgrade over 0.3.0, start, remove), and keeps the
 # newest installers in releases/<version>/. A `v*` tag also makes a GitHub Release.
-name: build
+name: trial packages
 on:
   push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
+    branches: [trial-0.4.0]
 permissions:
   contents: read
 env:
@@ -60,7 +59,6 @@ jobs:
           cargo build -p textmason-native --features test-support
           cargo xtask check target/debug/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }} --expect-hooks
   package:
-    needs: test
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -289,7 +287,6 @@ jobs:
             target/${{ matrix.target }}/package/bundle/rpm/*.rpm
   # GitHub is often short of Mac machines; that must not hold back the other systems, or one kind of Mac the other
   package-mac:
-    needs: test
     timeout-minutes: 90
     strategy:
       matrix:
@@ -298,7 +295,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps: *package-steps
   package-mac-intel:
-    needs: test
     timeout-minutes: 120
     strategy:
       matrix:
@@ -306,57 +302,3 @@ jobs:
           - { os: macos-15-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps: *package-steps
-  # Keeps only the newest installers in releases/ (older ones stay in Git history). An artifact exists only once every
-  # check in its packaging job has passed.
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: package
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps: &publish-steps
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { key: publish, workspaces: xtask }
-      - uses: actions/download-artifact@v4
-        with: { path: installers, pattern: 'installers-*', merge-multiple: true }
-      - name: Commit the installers
-        run: |
-          git config user.name "TextMason CI"; git config user.email "ci@textmason.invalid"
-          # start again from the newest main if another push gets in first
-          for attempt in 1 2 3 4 5; do
-            git fetch -q origin main && git reset -q --hard origin/main
-            cargo xtask publish installers
-            if git diff --cached --quiet; then echo "no change"; exit 0; fi
-            git commit -q -m "Installers from ${GITHUB_SHA::7} [skip ci]"
-            if git push -q origin HEAD:main; then git show --stat --format=%s HEAD; exit 0; fi
-          done
-          echo "could not push the installers" >&2; exit 1
-  publish-mac:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: package-mac
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps: *publish-steps
-  publish-mac-intel:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: package-mac-intel
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps: *publish-steps
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package, package-mac, package-mac-intel]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: installers, pattern: 'installers-*', merge-multiple: true }
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: installers/**
-          generate_release_notes: true
