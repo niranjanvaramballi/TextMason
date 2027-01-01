@@ -33,7 +33,7 @@ pub enum KeyAction {
 }
 
 /// Workbench shortcuts that keep working while the terminal has focus (everything else goes to the shell).
-const PASS_PC: [&str; 7] = ["ctrl-shift-p", "f1", "ctrl-`", "ctrl-shift-`", "ctrl-tab", "ctrl-shift-tab", "ctrl-shift-g"];
+const PASS_PC: [&str; 9] = ["ctrl-shift-p", "ctrl-p", "ctrl-j", "f1", "ctrl-`", "ctrl-shift-`", "ctrl-tab", "ctrl-shift-tab", "ctrl-shift-g"];
 
 fn stroke(k: &Key) -> String {
     let mut s = String::new();
@@ -249,6 +249,9 @@ mod tests {
         assert_eq!(classify(&Key { ctrl: true, ..k("`") }, false, false, false), KeyAction::PassThrough);
         assert_eq!(classify(&Key { ctrl: true, ..k("`") }, true, false, false), KeyAction::PassThrough);
         assert_eq!(classify(&k("f1"), false, false, false), KeyAction::PassThrough);
+        // Quick Open and Toggle Panel, which hides the panel the terminal is in
+        assert_eq!(classify(&Key { ctrl: true, ..k("p") }, false, false, false), KeyAction::PassThrough);
+        assert_eq!(classify(&Key { ctrl: true, ..k("j") }, false, true, false), KeyAction::PassThrough);
         // editor shortcuts that are shell keys stay in the shell
         assert_eq!(classify(&Key { ctrl: true, shift: true, ..k("k") }, false, false, false), send("\x0b"));
         assert_eq!(classify(&Key { ctrl: true, ..k("b") }, false, false, false), send("\x02"));

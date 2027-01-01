@@ -113,11 +113,39 @@ impl Workbench {
         } else {
             self.ed.panels
         };
-        if wanted.terminal != now.terminal {
+        if wanted.terminal && !now.terminal {
             self.toggle_terminal(window, cx);
+        } else if now.terminal && !wanted.terminal {
+            // whether or not it has the keyboard
+            self.terminal.update(cx, |t, cx| {
+                t.panel.visible = false;
+                cx.notify();
+            });
+            window.focus(&self.focus_handle, cx);
         }
         self.tools.results.open = wanted.results;
         self.state.debug.console_open = wanted.console;
+        cx.notify();
+    }
+
+    /// The panels that can come back at the next start, and the height of the terminal. What a command found is not kept.
+    pub(super) fn panel_sync(&mut self, cx: &mut Context<Self>) {
+        let t = self.terminal.read(cx);
+        self.panel_kept = json!({ "terminal": t.panel.visible, "console": self.state.debug.console_open, "height": t.height });
+    }
+
+    /// The panels of the last session. The keyboard stays in the editor.
+    pub(super) fn restore_panel(&mut self, kept: &Value, folder: Option<String>, cx: &mut Context<Self>) {
+        self.state.debug.console_open |= kept["console"] == true;
+        self.terminal.update(cx, |t, cx| {
+            if let Some(h) = kept["height"].as_f64() {
+                t.set_height(h as f32);
+            }
+            if kept["terminal"] == true && !t.panel.visible {
+                t.new_terminal(folder, None, cx);
+            }
+        });
+        self.panel_sync(cx);
         cx.notify();
     }
 

@@ -8927,6 +8927,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "embed-resource",
  "fancy-regex",
  "futures",
  "getrandom 0.4.4",
@@ -8971,6 +8972,7 @@ dependencies = [
  "unftp-sbe-fs",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "vte",
  "x11rb",
 ]

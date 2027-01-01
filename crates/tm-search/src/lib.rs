@@ -63,8 +63,8 @@ pub async fn handle<H: Host + Clone>(host: &H, channel: &str, args: &[Value]) ->
             ok(true)
         }
         "java.index" => java_index_start(host, &a),
-        "java.update" => java_update(&a),
-        "java.resolve" => java_resolve(&a),
+        "java.update" => java_update(host, &a),
+        "java.resolve" => java_resolve(host, &a),
         "large:open" => large_open(host, &a).await,
         "large:lines" => large_lines(&a).await,
         "large:search" => large_search(host, &a),
@@ -142,24 +142,28 @@ fn java_index_start<H: Host + Clone>(host: &H, a: &Args) -> Res {
     tokio::spawn(async move {
         settle().await;
         let h = host.clone();
-        match tokio::task::spawn_blocking(move || java_index::build(&h, id, &root, &exclude, &cache)).await {
-            Ok(()) => java_index::schedule_cache_save(),
+        let index = java_index::of(&host.user_data());
+        let building = index.clone();
+        match tokio::task::spawn_blocking(move || building.build(&h, id, &root, &exclude, &cache)).await {
+            Ok(true) => index.schedule_cache_save(),
+            Ok(false) => {}
             Err(e) => host.emit("java:event", json!({ "id": id, "type": "error", "message": join_err(e) })),
         }
     });
     ok(id)
 }
 
-fn java_update(a: &Args) -> Res {
+fn java_update<H: Host>(host: &H, a: &Args) -> Res {
     let file = non_empty(a, 0)?;
     let text = match a.val(1) {
         Value::Null => None,
         Value::String(s) => Some(s.as_str()),
         _ => return Err("Argument 2 must be a string or null".into()),
     };
-    java_index::update(file, text);
+    let index = java_index::of(&host.user_data());
+    index.update(file, text);
     if text.is_some() {
-        java_index::schedule_cache_save();
+        index.schedule_cache_save();
     }
     ok(json!({ "id": next_id(), "type": "done" }))
 }
@@ -174,10 +178,11 @@ struct JavaQuery {
     offset: Option<usize>,
 }
 
-fn java_resolve(a: &Args) -> Res {
+fn java_resolve<H: Host>(host: &H, a: &Args) -> Res {
     let q: JavaQuery = a.de(0)?;
-    let results = java_index::resolve(&java::Query { file: &q.file, src: &q.src, word: &q.word, qualifier: q.qualifier.as_deref(), offset: q.offset });
-    ok(json!({ "id": next_id(), "type": "done", "results": results, "indexed": java_index::indexed_files() }))
+    let index = java_index::of(&host.user_data());
+    let results = index.resolve(&java::Query { file: &q.file, src: &q.src, word: &q.word, qualifier: q.qualifier.as_deref(), offset: q.offset });
+    ok(json!({ "id": next_id(), "type": "done", "results": results, "indexed": index.indexed_files() }))
 }
 
 async fn large_open<H: Host + Clone>(host: &H, a: &Args<'_>) -> Res {

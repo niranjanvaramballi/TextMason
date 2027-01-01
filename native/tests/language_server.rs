@@ -202,6 +202,80 @@ fn go_to_definition_in_this_and_another_file(cx: &mut TestAppContext) {
     f.until("nothing found", |f| f.wb.read_with(f.cx, |w, _| w.state.status.as_ref().is_some_and(|s| s.0 == "No definition found")));
 }
 
+/// (line of the target, chosen target of all) and whether its code is there.
+fn peeked(f: &mut Fixture) -> Option<(usize, usize, usize)> {
+    f.cx.run_until_parked();
+    let p = f.wb.read_with(f.cx, |w, _| w.lsp.peek.as_ref().map(|p| (p.targets[p.selected].line, p.selected, p.targets.len())))?;
+    let row = if p.0 == 0 { "peek-line-0" } else { "peek-line-1" };
+    f.cx.debug_bounds(row).map(|_| p)
+}
+
+#[gpui::test]
+fn peek_shows_the_definition_between_the_lines(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-peek", "let name\nname elsewhere nothing\nlast\n");
+    let below = f.spot(2, 1.2);
+    f.cx.simulate_keystrokes("down home ctrl-right ctrl-right left alt-f12");
+    f.until("the other file's code", |f| peeked(f) == Some((1, 0, 1)));
+    assert_eq!(f.caret(), ("main.fake".into(), (1, 13)), "the caret stays");
+    // the panel stands between the line of the caret and the next one
+    let panel = f.cx.debug_bounds("peek").unwrap();
+    let (caret_line, last_line) = f.wb.read_with(f.cx, |w, _| {
+        let l = w.layout.as_ref().unwrap();
+        (l.caret_bounds(1, 0).unwrap(), l.caret_bounds(2, 0).unwrap())
+    });
+    assert!(panel.top() >= caret_line.bottom() - gpui::px(1.) && last_line.top() >= panel.bottom() - gpui::px(1.), "{caret_line:?} {panel:?} {last_line:?}");
+    // the line below has moved down; a click there closes the panel and lands on it
+    f.cx.simulate_click(point(below.x, last_line.center().y), Modifiers::default());
+    assert_eq!((f.caret(), peeked(&mut f)), (("main.fake".into(), (2, 1)), None));
+
+    f.cx.simulate_keystrokes("up end alt-f12");
+    f.until("nothing found", |f| status(f) == "No definition found");
+    f.cx.simulate_keystrokes("home alt-f12");
+    f.until("a place in the same file", |f| peeked(f) == Some((0, 0, 1)));
+    f.cx.simulate_keystrokes("escape");
+    assert_eq!((f.caret().1, peeked(&mut f)), ((1, 0), None));
+    f.cx.simulate_keystrokes("alt-f12");
+    f.until("open again", |f| peeked(f).is_some());
+    f.cx.simulate_input("x");
+    assert_eq!((f.text().as_str(), peeked(&mut f)), ("let name\nxname elsewhere nothing\nlast\n", None), "typing goes into the text");
+    f.cx.simulate_keystrokes("ctrl-z home alt-f12");
+    f.until("open once more", |f| peeked(f).is_some());
+    f.cx.simulate_keystrokes("enter");
+    f.until("at the definition", |f| f.caret() == ("main.fake".into(), (0, 4)));
+    f.cx.simulate_keystrokes("alt-left");
+    assert_eq!(f.caret().1, (1, 0), "and back");
+}
+
+#[gpui::test]
+fn several_definitions_are_listed_in_the_panel(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-peek-list", "let twice\ntwice\n");
+    // Go to Definition cannot choose between them either
+    f.cx.simulate_keystrokes("down f12");
+    f.until("two places", |f| peeked(f) == Some((0, 0, 2)));
+    f.cx.simulate_keystrokes("down");
+    f.until("the second", |f| peeked(f) == Some((1, 1, 2)));
+    f.cx.simulate_keystrokes("down up");
+    assert_eq!(peeked(&mut f), Some((0, 0, 2)));
+    let second = f.cx.debug_bounds("peek-target-1").unwrap().center();
+    f.cx.simulate_click(second, Modifiers::default());
+    f.until("chosen by click", |f| peeked(f) == Some((1, 1, 2)));
+    let code = f.cx.debug_bounds("peek-line-1").unwrap().center();
+    f.cx.simulate_event(gpui::MouseDownEvent { position: code, button: MouseButton::Left, click_count: 2, modifiers: Modifiers::default(), first_mouse: false });
+    f.cx.simulate_event(gpui::MouseUpEvent { position: code, button: MouseButton::Left, click_count: 2, modifiers: Modifiers::default() });
+    f.until("a double-click opens", |f| f.caret() == ("other.fake".into(), (1, 4)));
+    assert_eq!(peeked(&mut f), None);
+}
+
+#[gpui::test]
+fn other_uses_of_a_name_come_from_the_server(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-highlight", "let name\nname\nlet name word word\n");
+    f.cx.simulate_keystrokes("down");
+    let marked = |f: &mut Fixture| f.wb.read_with(f.cx, |w, _| w.marked_occurrences().into_iter().map(|r| r.start).collect::<Vec<_>>());
+    f.until("the two declarations", |f| marked(f) == [4, 18]);
+    f.cx.simulate_keystrokes("ctrl-end up end");
+    f.until("the same words, which the server does not know", |f| marked(f) == [23, 28]);
+}
+
 fn accept(f: &mut Fixture, title: &str, value: Option<&str>, yes: bool) {
     f.until(title, |f| f.wb.read_with(f.cx, |w, cx| w.features.dialog.read(cx).form().is_some_and(|x| x.title.contains(title))));
     let dialog = f.wb.read_with(f.cx, |w, _| w.features.dialog.clone());
@@ -351,5 +425,5 @@ fn problems_and_servers_are_listed(cx: &mut TestAppContext) {
     f.wb.update(f.cx, |w, cx| w.server_actions(cx));
     f.until("the running server", |f| f.wb.read_with(f.cx, |w, cx| w.tools.pick.read(cx).labels().starts_with(&["Restart fake", "Stop fake"])));
     choose(&mut f, "Stop fake");
-    f.until("stopped", |f| f.wb.read_with(f.cx, |w, _| !w.lsp.is_ready() && w.lsp.actions.problems.is_empty()));
+    f.until("stopped", |f| f.wb.read_with(f.cx, |w, _| !w.lsp.is_ready() && w.lsp.actions.problems.is_empty() && w.state.doc().unwrap().doc.diagnostics.is_empty()));
 }

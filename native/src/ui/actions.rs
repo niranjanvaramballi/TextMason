@@ -235,6 +235,7 @@ commands! {
     TriggerCompletion, "Edit: Trigger Completion", ["ctrl-space"], |w, _win, cx| w.show_completion(None, cx);
     ShowHover, "Go: Show Hover", ["secondary-k secondary-i"], |w, _win, cx| w.show_hover(cx);
     GoToDefinition, "Go: Go to Definition", ["f12"], |w, _win, cx| w.go_to_definition(cx);
+    PeekDefinition, "Go: Peek Definition", ["alt-f12"], |w, _win, cx| w.find_definitions(true, cx);
     RestartLanguageServers, "Language Servers: Restart", [], |w, _win, cx| w.lsp_restart(cx);
     // ---- more of what language servers do (ui::lsp_actions)
     RenameSymbol, "Language Servers: Rename Symbol", ["f2"], |w, _win, cx| w.rename_symbol(cx);
@@ -469,6 +470,9 @@ commands! {
     BackUpSettings, "Preferences: Back Up Settings…", [], |w, _win, cx| w.back_up_settings(cx);
     RestoreSettings, "Preferences: Restore Settings…", [], |w, _win, cx| w.restore_settings(cx);
     ShortcutsJson, "Preferences: Open Keyboard Shortcuts (JSON)", [], |w, _win, cx| w.open_store_file("keybindings", cx);
+    // ---- Java (ui::java_view)
+    RebuildJavaIndex, "Java: Rebuild Java Index", [], |w, _win, cx| w.rebuild_java_index(cx);
+    GoToJavaClass, "Java: Go to Java Class…", [], |w, _win, cx| w.go_to_java_class(cx);
     // ---- print and Help (ui::help)
     Print, "File: Print…", [], |w, _win, cx| w.print(cx);
     KeyboardReference, "Help: Keyboard Reference", [], |w, _win, cx| w.show_keyboard_reference(cx);

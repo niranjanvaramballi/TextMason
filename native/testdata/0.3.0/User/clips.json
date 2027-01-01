@@ -1,0 +1,13 @@
+{
+  "groups": [
+    {
+      "name": "Mine",
+      "clips": [
+        {
+          "name": "Greeting",
+          "text": "Dear $SEL$,"
+        }
+      ]
+    }
+  ]
+}

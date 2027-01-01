@@ -44,6 +44,8 @@ pub struct Workbench {
     pub(super) explorer_ui: super::explorer_view::ExplorerUi,
     // ---- selecting with the mouse (ui::editor_mouse)
     pub(super) mouse: super::editor_mouse::MouseSelect,
+    /// The state of the bottom panel for the session file (ui::view_commands).
+    pub(super) panel_kept: Value,
     // ---- language servers (ui::lsp_view)
     pub lsp: super::lsp_view::LspUi,
     // ---- Settings, AI, Remote and Extensions (ui::features)
@@ -105,6 +107,7 @@ impl Workbench {
             lifecycle,
             explorer_ui: Default::default(),
             mouse: Default::default(),
+            panel_kept: Value::Null,
             lsp: Default::default(),
             features,
             tools,
@@ -123,6 +126,10 @@ impl Workbench {
             "pty:data" | "pty:exit" => return self.terminal.update(cx, |t, cx| t.on_event(channel, payload, cx)),
             "git:progress" | "git:askpass" => return self.scm.update(cx, |s, cx| s.on_event(channel, payload, cx)),
             _ => {}
+        }
+        // ---- questions of the services (ui::lifecycle)
+        if channel == crate::host::QUESTION {
+            return self.on_question(payload, cx);
         }
         // ---- Settings, AI, Remote and Extensions events (ui::features)
         if self.on_feature_event(channel, payload, cx) {
@@ -296,9 +303,6 @@ impl Workbench {
                     Err(e) if e.ends_with(BINARY) => this.open_hex(path, cx),
                     Ok(mut doc) => {
                         apply_settings(&this.services, &mut doc);
-                        if !doc.lossless {
-                            this.state.set_status(format!("{} did not decode cleanly as {}; saving will ask first", doc.title(), doc.encoding_label()), true);
-                        }
                         this.state.add(doc);
                         this.watch_open_files();
                     }
@@ -419,6 +423,7 @@ impl Workbench {
         let item = |id: &'static str, icon: &'static str, active: bool| {
             div()
                 .id(id)
+                .debug_selector(|| id.into())
                 .w(px(44.))
                 .h(px(44.))
                 .flex()
@@ -504,7 +509,7 @@ impl Workbench {
     }
 
     /// The tabs of an editor group.
-    fn tab_strip(&self, group: usize, t: &Theme, cx: &mut Context<Self>) -> Div {
+    fn tab_strip(&self, group: usize, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let g = &self.state.groups.list[group];
         let tabs = g.tabs.iter().filter_map(|id| self.state.index_of(*id)).map(|i| (i, &self.state.docs[i])).map(|(i, d)| {
             // ---- a comparison, preview … in front has the only lit tab (ui::panes)
@@ -531,6 +536,8 @@ impl Workbench {
             };
             div()
                 .id(("tab", i))
+                .flex_none()
+                .whitespace_nowrap()
                 .h_full()
                 .flex()
                 .items_center()
@@ -553,6 +560,11 @@ impl Workbench {
                     this.close_tab(i, w, cx);
                 }))
                 .debug_selector(|| format!("tab-{group}-{}", d.doc.title()))
+                // ---- (ui::tab_menu)
+                .on_mouse_down(MouseButton::Right, cx.listener({
+                    let id = d.id;
+                    move |this, e: &MouseDownEvent, window, cx| this.tab_menu(id, group, e.position, window, cx)
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.enter_group(group);
                     this.state.activate(i);
@@ -561,7 +573,16 @@ impl Workbench {
                     cx.notify();
                 }))
         });
-        div().h(px(34.)).flex_none().flex().bg(hex(t.tab_bg)).border_b_1().border_color(hex(t.border)).children(tabs)
+        // more tabs than fit: the wheel scrolls them, and the one that comes to the front is brought into view
+        let front = match self.pane_in_front() {
+            Some(p) => self.tools.panes.open.iter().position(|x| x.id == p.id).map(|k| g.tabs.len() + k),
+            None => g.tabs.iter().position(|id| Some(*id) == g.active),
+        };
+        let (scroll, shown) = &self.ed.tab_scroll[group.min(1)];
+        if shown.replace((front, g.tabs.len())) != (front, g.tabs.len()) {
+            front.into_iter().for_each(|i| scroll.scroll_to_item(i));
+        }
+        div().id(("tabs", group)).overflow_x_scroll().track_scroll(scroll).h(px(34.)).flex_none().flex().bg(hex(t.tab_bg)).border_b_1().border_color(hex(t.border)).children(tabs)
             // ---- comparisons, merges, previews … (ui::panes)
             .children(if group == 0 || self.pane_in_front().is_some() { self.pane_tabs(t, cx) } else { vec![] })
     }
@@ -682,6 +703,8 @@ impl Workbench {
             .child(EditorElement { workbench: cx.entity(), group })
             // ---- text drawn over the editor: who changed a line (ui::editor_overlay)
             .children((group == self.state.groups.focused).then(|| super::editor_overlay::overlay(cx.entity())))
+            // ---- Peek Definition, between the lines (ui::peek)
+            .children(self.peek_panel(group, t, cx))
     }
 
     fn status_bar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
@@ -690,7 +713,11 @@ impl Workbench {
         right.extend(self.ext_status_items(false, cx));
         // ---- language server state (ui::lsp_view)
         if let Some(s) = self.lsp_status() {
-            right.push(status_item(s).id("status-lsp").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.server_actions(cx))).into_any_element());
+            right.push(status_item(s).id("status-lsp").debug_selector(|| "status-lsp".into()).cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.server_actions(cx))).into_any_element());
+        }
+        // ---- (ui::java_view)
+        if let Some(s) = self.java_status() {
+            right.push(status_item(s).id("status-java").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.rebuild_java_index(cx))).into_any_element());
         }
         if let Some(d) = self.state.doc() {
             let m = &d.doc.model;
@@ -718,6 +745,7 @@ impl Workbench {
             (self.state.look.block_select, "BLOCK".into()),
             (self.state.groups.sync.is_some(), "SYNC".into()),
             (doc.is_some_and(|d| d.tail), "FOLLOW".into()),
+            (doc.is_some_and(|d| !d.lossless), "⚠ lossy decode".into()),
             (doc.is_some_and(|d| d.model.read_only), "Read-only".into()),
             (zoom != 0, format!("Zoom {zoom:+}")),
         ];
@@ -833,6 +861,7 @@ pub async fn load_document_as(svc: &Services, path: PathBuf, encoding: Option<&s
         ReadOutcome::Large => return Err(format!("{} is too large to open", path.display())),
     };
     doc.lossless = answer["lossless"].as_bool().unwrap_or(true);
+    doc.lock_for(answer["readonly"] == true);
     doc.disk = disk_sig(&answer);
     Ok(doc)
 }
@@ -848,6 +877,7 @@ pub fn apply_settings(svc: &Services, doc: &mut Document) {
 pub(crate) fn button(id: &'static str, label: &'static str, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(|| id.into())
         .px_2()
         .h(px(22.))
         .flex()
@@ -917,6 +947,9 @@ impl Render for Workbench {
         self.schedule_journals(cx);
         // ---- language servers and breakpoints follow the text (ui::lsp_view)
         self.sync_documents(cx);
+        // ---- Peek Definition closes when its text goes away or changes (ui::peek)
+        self.peek_sync();
+        self.occurrences_sync(cx);
         // ---- Settings, AI, Remote and Extensions (ui::features)
         self.features_sync(window, cx);
         // ---- compare, merge, Git tools, previews and the results panel (ui::panes)

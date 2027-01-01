@@ -30,6 +30,9 @@ pub struct EditorUi {
     pub spelling: super::spell_view::Spelling,
     pub stores: super::stores::Stores,
     pub menu: super::menu_bar::MenuBar,
+    /// Of each editor group: how far its tabs are scrolled, and the tab in front (with the number of tabs) at the last frame.
+    pub(super) tab_scroll: [(gpui::ScrollHandle, std::cell::Cell<(Option<usize>, usize)>); 2],
+    pub java: super::java_view::JavaUi,
 }
 
 impl EditorUi {
@@ -61,6 +64,8 @@ impl EditorUi {
             spelling: Default::default(),
             stores: super::stores::Stores::new(load_store(services, "keybindings")),
             menu: Default::default(),
+            tab_scroll: Default::default(),
+            java: Default::default(),
         }
     }
 
@@ -105,7 +110,9 @@ impl Workbench {
         } else {
             self.other_layout = None;
         }
+        self.panel_sync(cx);
         self.files_sync(cx);
+        self.java_sync(cx);
         self.stores_sync(cx);
         self.side_views_sync(cx);
         self.spelling_sync(cx);
@@ -120,6 +127,7 @@ impl Workbench {
         match channel {
             "large:event" => self.on_large_event(payload, cx),
             "tool:output" | "tool:exit" => self.on_tool_event(channel, payload, cx),
+            "java:event" => self.on_java_event(payload, cx),
             _ => return false,
         }
         true

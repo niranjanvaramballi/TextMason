@@ -23,6 +23,9 @@ pub struct Document {
     pub untitled: usize,
     /// False when the bytes on disk did not decode cleanly: saving would change them, so the first save asks.
     pub lossless: bool,
+    /// The text is read-only because of its file, and not because the user said so: the file is marked read-only, or it
+    /// did not decode cleanly.
+    pub locked: bool,
     /// Modification time and size when the file was last read or written, to notice changes by other programs.
     pub disk: Option<DiskSig>,
     /// Screen rows: word wrap and folded regions.
@@ -163,7 +166,7 @@ impl Document {
 
     fn build(path: Option<PathBuf>, text: &str, encoding: String, bom: bool, eol: &'static str, untitled: usize) -> Self {
         let mut d = Self {
-            path, model: EditorModel::new(text), syntax: None, language: Language::PlainText, encoding, bom, eol, untitled, lossless: true, disk: None, view: DisplayMap::default(), wrap_setting: WrapMode::Off,
+            path, model: EditorModel::new(text), syntax: None, language: Language::PlainText, encoding, bom, eol, untitled, lossless: true, locked: false, disk: None, view: DisplayMap::default(), wrap_setting: WrapMode::Off,
             trim_on_save: false, newline_on_save: false, wrap_toggled: None, line_edits: vec![], lsp_changes: None, diagnostics: vec![], mode: languages::plain_text(), mode_chosen: false, line_syntax: None,
             bookmarks: vec![], last_edit: None, tail: false, name: None, scratch: false, indent_chosen: None, indent_found: None, rules: Rules::default(), parked: None, misspelled: vec![], stops: None,
         };
@@ -333,6 +336,7 @@ impl Document {
         }
         self.disk = disk_sig(answer);
         self.lossless = true;
+        self.unlock();
         if self.path.as_deref() != Some(&path) {
             self.path = Some(path);
             self.name = None;
@@ -341,11 +345,26 @@ impl Document {
         self.model.mark_saved_version(version);
     }
 
+    /// Protect the text of a file that is read-only on disk or did not decode cleanly.
+    pub fn lock_for(&mut self, file_read_only: bool) {
+        self.locked = file_read_only || !self.lossless;
+        self.model.read_only |= self.locked;
+    }
+
+    /// The user wants to edit it anyway, or the reason is gone.
+    pub fn unlock(&mut self) {
+        if std::mem::take(&mut self.locked) {
+            self.model.read_only = false;
+        }
+    }
+
     /// Take over the text and format the file was just read with, as one undoable step.
     pub fn reloaded(&mut self, fresh: Document) {
-        let read_only = std::mem::take(&mut self.model.read_only);
+        self.unlock();
+        let by_user = std::mem::take(&mut self.model.read_only);
         self.model.replace_all_text(&fresh.model.text());
-        self.model.read_only = read_only;
+        self.locked = fresh.locked;
+        self.model.read_only = by_user || fresh.locked;
         self.model.mark_saved();
         (self.encoding, self.bom, self.eol, self.disk, self.lossless) = (fresh.encoding, fresh.bom, fresh.eol, fresh.disk, fresh.lossless);
         self.sync_syntax();
@@ -362,6 +381,7 @@ impl Document {
         self.encoding = if id == "utf8bom" { "utf8" } else { id }.to_string();
         self.bom = matches!(id, "utf8bom" | "utf16le" | "utf16be");
         self.lossless = true;
+        self.unlock();
     }
 
     /// Status-bar label for the encoding id used by the file service.
@@ -487,6 +507,34 @@ mod tests {
         let plain = d.write_args(Path::new("/t/a.py"), WriteChoice::default());
         assert!(plain[2].get("onUnrepresentable").is_none() && plain[2].get("clearReadonly").is_none());
         assert_eq!(disk_sig(&json!({"exists": false, "mtime": 1.0, "size": 1})), None);
+    }
+
+    #[test]
+    fn files_that_must_not_change_by_accident_are_locked() {
+        let fresh = |lossless: bool, read_only: bool| {
+            let mut d = Document::open(PathBuf::from("/t/a.txt"), "x", "utf8".into(), false, "LF");
+            d.lossless = lossless;
+            d.lock_for(read_only);
+            d
+        };
+        let state = |d: &Document| (d.locked, d.model.read_only);
+        assert_eq!([fresh(true, false), fresh(false, false), fresh(true, true)].map(|d| state(&d)), [(false, false), (true, true), (true, true)]);
+        // another encoding that fits, a new encoding for the file, or a save ends it
+        let mut d = fresh(false, false);
+        d.reloaded(fresh(true, false));
+        assert_eq!(state(&d), (false, false));
+        d.reloaded(fresh(true, true));
+        assert_eq!(state(&d), (true, true));
+        d.set_encoding("utf8");
+        assert_eq!(state(&d), (false, false));
+        d.reloaded(fresh(true, true));
+        d.saved_as(PathBuf::from("/t/b.txt"), &json!({ "ok": true }), 0);
+        assert_eq!(state(&d), (false, false));
+        // what the user made read-only stays so
+        d.model.read_only = true;
+        d.reloaded(fresh(true, false));
+        d.saved_as(PathBuf::from("/t/b.txt"), &json!({ "ok": true }), 0);
+        assert_eq!(state(&d), (false, true));
     }
 
     #[test]

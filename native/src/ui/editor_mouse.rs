@@ -46,6 +46,7 @@ impl Workbench {
         self.enter_group(group);
         self.state.focus = Focus::Editor;
         self.marked = None;
+        self.close_peek();
         self.state.look.end_box();
         if self.map_click(e.position) {
             self.mouse.map = true;

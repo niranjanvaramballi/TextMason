@@ -108,8 +108,10 @@ impl Flow {
                 failed.push(uri);
                 continue;
             };
-            let open = self.update(|w, _| w.edit_open_document(&path, &edits)).unwrap_or(false);
-            let done = if open { Ok(()) } else { self.edit_closed_file(&path, &edits).await };
+            let done = match self.update(|w, _| w.edit_open_document(&path, &edits)).flatten() {
+                Some(done) => done,
+                None => self.edit_closed_file(&path, &edits).await,
+            };
             match done {
                 Ok(()) => files += 1,
                 Err(e) => failed.push(format!("{}: {e}", file_name(&path))),
@@ -144,15 +146,19 @@ impl Workbench {
     }
 
     /// False when the file is not open.
-    fn edit_open_document(&mut self, path: &std::path::Path, edits: &[Value]) -> bool {
-        let Some(i) = self.state.find_open_path(path) else { return false };
+    /// `None` when the file is not open.
+    fn edit_open_document(&mut self, path: &std::path::Path, edits: &[Value]) -> Option<Result<(), String>> {
+        let i = self.state.find_open_path(path)?;
         let d = &mut self.state.docs[i].doc;
+        if d.model.read_only {
+            return Some(Err("read-only".into()));
+        }
         d.model.apply_edits(parse_edits(edits, &d.model));
         d.sync_syntax();
         if self.state.active == Some(i) {
             self.state.document_edited();
         }
-        true
+        Some(Ok(()))
     }
 
     /// The active document and the caret as an LSP position.

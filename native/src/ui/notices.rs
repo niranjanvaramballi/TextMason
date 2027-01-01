@@ -12,7 +12,7 @@ use std::time::Duration;
 const STAYS: Duration = Duration::from_secs(30);
 
 pub struct Notice {
-    id: u64,
+    pub id: u64,
     pub text: String,
     pub error: bool,
     pub buttons: Vec<String>,

@@ -119,6 +119,10 @@ impl Workbench {
                 continue;
             };
             let d = &mut self.state.docs[i].doc;
+            if d.model.read_only {
+                skipped += 1;
+                continue;
+            }
             match d.model.replace_all(&query, &with, opts) {
                 Ok(0) => {}
                 Ok(_) => {
@@ -255,6 +259,7 @@ impl Workbench {
         let toggle = |id: &'static str, label: &'static str, on: bool, which: FindToggle| {
             div()
                 .id(id)
+                .debug_selector(|| id.into())
                 .px_1()
                 .h(px(20.))
                 .flex()
@@ -324,7 +329,7 @@ impl Workbench {
     }
 
     fn search_row(&self, ix: usize, row: SearchRow, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let base = div().id(("search-row", ix)).h(px(22.)).flex().items_center().gap_1().text_size(px(12.)).whitespace_nowrap().overflow_hidden().cursor_pointer().hover(|s| s.bg(hex(t.hover)));
+        let base = div().id(("search-row", ix)).debug_selector(|| format!("search-row-{ix}")).h(px(22.)).flex().items_center().gap_1().text_size(px(12.)).whitespace_nowrap().overflow_hidden().cursor_pointer().hover(|s| s.bg(hex(t.hover)));
         let s = &self.state.search;
         match row {
             SearchRow::File(i) => {

@@ -1,8 +1,12 @@
 //! `tm_core::Host` for the native app: events go into a channel the GPUI side drains, settings live in the same folder
-//! the Tauri app uses (so both apps share settings during the parallel build), and `ask` shows a native message box.
+//! the Tauri app uses, and `ask` shows a native message box, or on Linux a question in the window.
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
 use tm_core::Host;
 
 /// Tauri's bundle identifier: its app-data folder is `<data dir>/<identifier>`.
@@ -15,7 +19,14 @@ pub type Event = (String, Value);
 pub struct NativeHost {
     events: UnboundedSender<Event>,
     user_data: PathBuf,
+    /// Questions shown in the window, by number, and where their answers go.
+    open: Arc<Mutex<HashMap<u64, Sender<usize>>>>,
+    /// Held while a question is open: the window can show only one.
+    turn: Arc<Mutex<()>>,
 }
+
+/// Event for the window: show a question and call [`NativeHost::answer`].
+pub const QUESTION: &str = "host:question";
 
 impl NativeHost {
     /// A host using the real settings folder, and the receiving end of its event channel.
@@ -27,7 +38,30 @@ impl NativeHost {
 
     pub fn with_user_data(user_data: PathBuf) -> (Self, UnboundedReceiver<Event>) {
         let (tx, rx) = unbounded();
-        (Self { events: tx, user_data }, rx)
+        (Self { events: tx, user_data, open: Default::default(), turn: Default::default() }, rx)
+    }
+
+    /// The button chosen for a question; `None` when it was closed without one.
+    pub fn answer(&self, id: u64, button: Option<usize>) {
+        let to = self.open.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        if let (Some(to), Some(button)) = (to, button) {
+            let _ = to.send(button);
+        }
+    }
+
+    /// Linux has no message box of its own, and the helpers for it are often not installed. Callers are service threads
+    /// that may block; a question that nobody can see counts as closed.
+    fn ask_in_window(&self, title: &str, detail: &str, buttons: &[&str]) -> usize {
+        static IDS: AtomicU64 = AtomicU64::new(1);
+        let last = buttons.len().saturating_sub(1);
+        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let (id, (tx, rx)) = (IDS.fetch_add(1, Ordering::Relaxed), channel());
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
+        let question = json!({ "id": id, "title": title, "detail": detail, "buttons": buttons });
+        if self.events.unbounded_send((QUESTION.into(), question)).is_err() {
+            self.answer(id, None);
+        }
+        rx.recv().unwrap_or(last).min(last)
     }
 }
 
@@ -41,6 +75,9 @@ impl Host for NativeHost {
         self.user_data.clone()
     }
     fn ask(&self, title: &str, detail: &str, buttons: &[&str]) -> usize {
+        if cfg!(not(any(windows, target_os = "macos"))) {
+            return self.ask_in_window(title, detail, buttons);
+        }
         let shown = dialog_buttons(buttons);
         let kind = match shown.as_slice() {
             [a] => rfd::MessageButtons::OkCustom(a.clone()),
@@ -143,6 +180,24 @@ mod tests {
         assert_eq!(button_index(&four, &shown, &R::No), 1);
         assert_eq!(button_index(&four, &shown, &R::Cancel), 3);
         assert_eq!(button_index(&[], &[], &R::Ok), 0);
+    }
+
+    #[test]
+    fn a_question_waits_for_the_window_and_a_closed_one_is_the_last_button() {
+        let (h, mut rx) = NativeHost::with_user_data(tm_core::testing::temp_dir("native-ask"));
+        let ask = |h: &NativeHost| {
+            let h = h.clone();
+            std::thread::spawn(move || h.ask_in_window("Trust?", "why", &["Trust Folder", "Later", "Cancel"]))
+        };
+        for (answer, expected) in [(Some(0), 0), (Some(1), 1), (None, 2), (Some(9), 2)] {
+            let waiting = ask(&h);
+            let (channel, q) = futures::executor::block_on(futures::StreamExt::next(&mut rx)).unwrap();
+            assert_eq!((channel.as_str(), &q["title"], &q["buttons"][2]), (QUESTION, &json!("Trust?"), &json!("Cancel")));
+            h.answer(q["id"].as_u64().unwrap(), answer);
+            assert_eq!(waiting.join().unwrap(), expected);
+        }
+        drop(rx);
+        assert_eq!(ask(&h).join().unwrap(), 2, "the window is gone");
     }
 
     #[test]

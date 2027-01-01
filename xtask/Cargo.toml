@@ -1,0 +1,22 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Builds, checks and publishes the TextMason installers"
+
+# A workspace of its own: nothing here gets into the app, its Cargo.lock or its notices.
+[workspace]
+
+[dependencies]
+# Writes every installer format (MIT/Apache-2.0). The packager that made 0.3.0, so the new installers are upgrades of it.
+# Exactly this version: from 2.11.0 on it puts a WebKit media plugin into every .deb and .rpm.
+tauri-bundler = "=2.10.6"
+tauri-utils = "~2.10.4"
+uuid = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+log = "0.4"
+
+[profile.dev]
+debug = false

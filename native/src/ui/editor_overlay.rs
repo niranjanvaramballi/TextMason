@@ -24,7 +24,7 @@ fn notes(w: &Workbench) -> Option<(Bounds<Pixels>, Pixels, f32, Vec<Note>)> {
         .filter_map(|x| {
             let text = blame.lines.get(x.line)?.0.clone()?;
             let left = l.text_left + x.shaped.width() - l.scroll_left_px + l.char_width * 4.;
-            Some(Note { at: point(left, l.bounds.top() + l.line_height * (x.row as f32 - l.scroll_top)), text })
+            Some(Note { at: point(left, l.row_top(x.row)), text })
         })
         .collect();
     Some((l.bounds, l.line_height, w.state.text_size(), out))

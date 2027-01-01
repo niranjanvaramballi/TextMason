@@ -1,0 +1,9 @@
+{
+  "extensions": {
+    "textmason-samples.toml-language": {
+      "enabled": true,
+      "permissions": [],
+      "installed": "2026-12-30T10:00:00.000Z"
+    }
+  }
+}

@@ -458,6 +458,8 @@ impl Workbench {
         let line = || div().flex().flex_wrap().items_center().gap_1();
         Some(
             div()
+                // a click on a button leaves the keyboard in the field, and not in the document behind
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
                 .flex_none()
                 .flex()
                 .flex_col()

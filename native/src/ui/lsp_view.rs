@@ -8,7 +8,7 @@ use super::workbench::Workbench;
 use crate::debug::same_path;
 use crate::document::Severity;
 use crate::editor::{Motion, TextChange};
-use crate::lsp::{language_id, parse_diagnostics, parse_edits, parse_locations, Completion};
+use crate::lsp::{language_id, parse_diagnostics, parse_edits, Completion};
 use crate::lsp_actions::markdown_blocks;
 use crate::markdown::Block;
 use crate::state::{EditCmd, Focus};
@@ -72,6 +72,10 @@ pub struct LspUi {
     pub(super) hover_value: Option<Task<()>>,
     /// `lsp.enabled`, read when a document opens.
     enabled: Option<bool>,
+    /// The name at the caret, marked where else it is used (ui::occurrences).
+    pub(super) occurrences: super::occurrences::Occurrences,
+    /// Peek Definition (ui::peek).
+    pub peek: Option<super::peek::Peek>,
     /// Signature help, problems of all files, the log (ui::lsp_actions).
     pub actions: super::lsp_actions::LspActions,
 }
@@ -257,6 +261,12 @@ impl Workbench {
                 if e["state"] == "stopped" {
                     self.lsp.servers.remove(&key);
                     self.lsp.actions.forget_server(&key);
+                    // the underlines in the open documents go with it
+                    for d in &mut self.state.docs {
+                        if self.lsp.tracked.get(&d.id).is_some_and(|t| t.server.as_ref() == Some(&key)) {
+                            d.doc.diagnostics.clear();
+                        }
+                    }
                 } else {
                     // a server that fails to start shows in its own place in the status bar, not over other messages
                     self.lsp.servers.insert(key.clone(), e.clone());
@@ -350,7 +360,11 @@ impl Workbench {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                let current = this.state.doc().filter(|d| d.id == id && this.lsp.completion_seq == seq && this.state.focus == Focus::Editor);
+                // servers answer out of order: a late answer must not close the list of a newer one
+                if this.lsp.completion_seq != seq {
+                    return;
+                }
+                let current = this.state.doc().filter(|d| d.id == id && this.state.focus == Focus::Editor);
                 this.lsp.completion = current.and_then(|d| Completion::with(id, &list, &json!(more), &d.doc.model, caret));
                 cx.notify();
             });
@@ -399,6 +413,10 @@ impl Workbench {
         self.lsp.hover = None;
         // ---- the menu of the right mouse button (ui::context_menu)
         if self.menu_key(cmd, cx) {
+            return true;
+        }
+        // ---- the panel of Peek Definition (ui::peek)
+        if self.peek_key(cmd, cx) {
             return true;
         }
         let here = self.state.focus == Focus::Editor;
@@ -502,7 +520,10 @@ impl Workbench {
         if !l.bounds.contains(&p) || p.x < l.text_left || self.state.palette.open || self.state.prompt.is_some() {
             return None;
         }
-        let row = ((p.y - l.bounds.top()) / l.line_height + l.scroll_top) as usize;
+        let (row, between) = l.row_at(p.y);
+        if between {
+            return None;
+        }
         let laid = l.lines.iter().find(|x| x.row == row)?;
         // the character the pointer is on, not the nearest gap between two characters
         let byte = laid.shaped.index_for_x(p.x - l.text_left + l.scroll_left_px)?;
@@ -593,26 +614,8 @@ impl Workbench {
 
     /// F12, or a click with Ctrl (Cmd on macOS).
     pub fn go_to_definition(&mut self, cx: &mut Context<Self>) {
-        let Some((id, (line, character))) = self.state.doc().map(|d| (d.id, d.doc.model.utf16_pos(d.doc.model.primary().head))) else { return };
-        if !self.can(id, "definitionProvider") {
-            self.state.set_status("No language server is ready to find definitions in this file", false);
-            return cx.notify();
-        }
-        let Some(answer) = self.lsp_request(id, "textDocument/definition", json!({ "position": { "line": line, "character": character } }), cx) else { return };
-        cx.spawn(async move |this, cx| {
-            let Ok(result) = answer.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                match result.map(|v| parse_locations(&v, tm_core::platform())) {
-                    Ok(l) => match l.into_iter().next() {
-                        Some(l) => this.open_at(this.open_path_like(l.path), l.line, l.col16, 0, cx),
-                        None => this.state.set_status("No definition found", false),
-                    },
-                    Err(e) => this.state.set_status(e, true),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        // ---- the places come from ui::peek, which shows them when there are several
+        self.find_definitions(false, cx);
     }
 
     /// The spelling an open document uses for a path (on Windows a server may answer `c:\` for `C:\`).

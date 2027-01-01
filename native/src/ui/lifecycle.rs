@@ -4,6 +4,7 @@ use super::workbench::{apply_settings, load_document_as, Workbench};
 use crate::document::{disk_sig, parse_write, DiskSig, Document, SaveAnswer, WriteChoice, ENCODINGS};
 use crate::hot_exit::{journal_of, HotExit, Recovered};
 use crate::prompt::{PromptKind, PromptState};
+use crate::win_state::{self, WinState};
 use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, AppContext, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
 use serde_json::{json, Value};
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+use tm_core::Host;
 
 const JOURNAL_DELAY: Duration = Duration::from_secs(1);
 /// Above this size a journal is written less often: it is the whole text each time.
@@ -28,11 +30,13 @@ pub struct Lifecycle {
     timer: Option<Task<()>>,
     asking_to_close: bool,
     window: Option<AnyWindowHandle>,
+    /// Where the window is, for the next start.
+    place: Option<WinState>,
 }
 
 impl Lifecycle {
     pub fn new(hot_exit: HotExit) -> Self {
-        Self { hot_exit, save_locks: HashMap::new(), journaled: HashMap::new(), recovered: HashMap::new(), timer: None, asking_to_close: false, window: None }
+        Self { hot_exit, save_locks: HashMap::new(), journaled: HashMap::new(), recovered: HashMap::new(), timer: None, asking_to_close: false, window: None, place: None }
     }
 }
 
@@ -43,6 +47,8 @@ impl Workbench {
             return;
         }
         self.attach_explorer(window, cx);
+        self.note_place(window, cx);
+        cx.observe_window_bounds(window, |this, window, cx| this.note_place(window, cx)).detach();
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| this.update(cx, |w, cx| w.may_close(window, cx)).unwrap_or(true));
         // ---- the window's own settings (ui::view_commands)
@@ -52,8 +58,44 @@ impl Workbench {
         self.set_system_menus(cx);
         // the system can end the app without asking (log-out, shutdown): keep the unsaved text for the next start
         cx.on_app_quit(|this, cx| {
+            this.panel_sync(cx);
             this.save_session_now();
             this.write_journals(cx)
+        })
+        .detach();
+    }
+
+    fn note_place(&mut self, window: &Window, cx: &Context<Self>) {
+        let before = self.lifecycle.place.take().unwrap_or_else(|| win_state::load(&self.services.host().user_data()));
+        let screen = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+        self.lifecycle.place = Some(before.after(window.window_bounds(), window.is_maximized(), screen));
+    }
+
+    pub(super) fn save_place(&self) {
+        if let Some(p) = &self.lifecycle.place {
+            win_state::save(&self.services.host().user_data(), p);
+        }
+    }
+
+    /// A service waits for an answer (`NativeHost::ask`): show its question once there is a window.
+    pub(super) fn on_question(&mut self, q: &Value, cx: &mut Context<Self>) {
+        let (host, q) = (self.services.host().clone(), q.clone());
+        cx.spawn(async move |this, cx| {
+            let mut window = None;
+            for _ in 0..200 {
+                window = this.update(cx, |w, _| w.lifecycle.window).ok().flatten();
+                if window.is_some() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
+            let buttons: Vec<&str> = q["buttons"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let shown = window.and_then(|w| w.update(cx, |_, window, cx| window.prompt(PromptLevel::Info, q["title"].as_str().unwrap_or_default(), q["detail"].as_str(), &buttons, cx)).ok());
+            let answer = match shown {
+                Some(a) => a.await.ok(),
+                None => None,
+            };
+            host.answer(q["id"].as_u64().unwrap_or(0), answer);
         })
         .detach();
     }
@@ -70,6 +112,7 @@ impl Workbench {
 
     /// True when the window can close now. Otherwise the user is asked, and the window closes once that is settled.
     pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.panel_sync(cx);
         if self.lifecycle.asking_to_close {
             return false;
         }
@@ -212,6 +255,8 @@ impl Workbench {
         self.state.set_status(format!("Saved {title}"), false);
         self.watch_open_files();
         self.lsp_saved(id);
+        // ---- (ui::java_view)
+        self.java_changed(id);
         // ---- extensions hear about it too (ui::ext_host)
         self.ext_saved(id, cx);
         // ---- Source Control refreshes after a save
@@ -261,7 +306,10 @@ impl Workbench {
                 let loaded = load_document_as(&svc, path, Some(&encoding)).await;
                 let _ = this.update(cx, |this, cx| {
                     match (loaded, this.state.index_of(id)) {
-                        (Ok(fresh), Some(i)) => this.state.docs[i].doc.reloaded(fresh),
+                        (Ok(fresh), Some(i)) => {
+                            this.state.docs[i].doc.reloaded(fresh);
+                            this.warn_lossy(id, cx);
+                        }
                         (Err(e), _) => this.state.set_status(e, true),
                         _ => {}
                     }
@@ -480,6 +528,8 @@ impl Workbench {
         let svc = self.services.clone();
         let Some(d) = self.state.doc_mut() else { return };
         apply_settings(&svc, &mut d.doc);
+        // there are unsaved changes, so the user has already chosen to edit it
+        d.doc.unlock();
         d.doc.model.replace_all_text(&j.text);
         d.doc.sync_syntax();
         // unsaved whatever the text is: it is not what the file holds

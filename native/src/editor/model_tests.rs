@@ -505,7 +505,7 @@ fn a_save_that_started_before_the_last_keystroke_leaves_it_unsaved() {
 #[test]
 fn undoing_to_a_dropped_step_is_not_the_saved_text() {
     let mut e = m("");
-    for _ in 0..5_001 {
+    for _ in 0..=HISTORY_LIMIT {
         e.type_text("\n");
     }
     while e.undo() {}

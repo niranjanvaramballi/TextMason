@@ -97,6 +97,7 @@ fn sftp_browse_edit_save_and_terminal(cx: &mut TestAppContext) {
     r.click(cx, "remote-/latin.txt");
     r.wait(cx, "latin file", |w, _| w.state.docs.len() == 2);
     cx.simulate_input("x");
+    r.read(cx, |w, _| assert_eq!(w.state.doc().unwrap().doc.model.text(), "café\n", "locked"));
     cx.simulate_keystrokes("ctrl-s");
     assert!(r.status(cx).contains("read-only"));
     assert_eq!(std::fs::read(server.root.join("latin.txt")).unwrap(), b"caf\xE9\n");
@@ -132,6 +133,11 @@ fn sftp_browse_edit_save_and_terminal(cx: &mut TestAppContext) {
     r.wait(cx, "shell ended", |w, app| w.terminal.read(app).panel.tabs[0].exited && screen(w, app).contains("code 7"));
 
     // disconnecting keeps the tabs; they save again after connecting to the same account
+    r.wb.update(cx, |w, cx| {
+        w.state.activate(0);
+        cx.notify();
+    });
+    cx.simulate_input("#");
     r.click(cx, &format!("conn-close-{conn}"));
     r.dialog(cx, "Disconnect from me@127.0.0.1", &[], true);
     r.wait(cx, "disconnected", |w, _| w.features.remote.model.conns.is_empty());

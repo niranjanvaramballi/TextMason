@@ -1,0 +1,12 @@
+{
+  "diskMtime": 1798684105828.8855,
+  "diskSize": 34,
+  "encoding": "utf8",
+  "eol": "LF",
+  "id": "wfwtcfmg2yd0",
+  "language": "rust",
+  "path": "@PROJ@/main.rs",
+  "text": "fn main() {\n    println!(\"hi\");\n}\n// unsaved line",
+  "time": 1798684146697,
+  "title": ""
+}

@@ -1,0 +1,9 @@
+{
+  "files": [
+    "@PROJ@/notes.md",
+    "@PROJ@/main.rs"
+  ],
+  "folders": [
+    "@PROJ@"
+  ]
+}

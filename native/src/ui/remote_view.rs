@@ -339,6 +339,7 @@ impl Workbench {
                     Ok(d) => {
                         let mut doc = Document::open(url, &d.text, "utf8".into(), d.bom, eol_of(&d.text));
                         doc.lossless = d.lossless;
+                        doc.lock_for(false);
                         apply_settings(&this.services, &mut doc);
                         this.state.add(doc);
                         if let Some(id) = this.state.doc().map(|d| d.id) {

@@ -1,0 +1,164 @@
+{
+  "blockSelect": false,
+  "focused": 1,
+  "folder": "@PROJ@",
+  "groups": [
+    {
+      "active": 2,
+      "tabs": [
+        {
+          "hot": "wfwtcfmg2yd0",
+          "language": "rust",
+          "path": "@PROJ@/main.rs",
+          "title": "",
+          "view": {
+            "contributionsState": {
+              "editor.contrib.folding": {
+                "foldedImports": false,
+                "lineCount": 4,
+                "provider": "indent"
+              },
+              "editor.contrib.wordHighlighter": false
+            },
+            "cursorState": [
+              {
+                "inSelectionMode": false,
+                "position": {
+                  "column": 16,
+                  "lineNumber": 4
+                },
+                "selectionStart": {
+                  "column": 16,
+                  "lineNumber": 4
+                }
+              }
+            ],
+            "viewState": {
+              "firstPosition": {
+                "column": 1,
+                "lineNumber": 1
+              },
+              "firstPositionDeltaTop": 0,
+              "scrollLeft": 0
+            }
+          }
+        },
+        {
+          "hot": "mm2re7zj3l9j",
+          "language": "plaintext",
+          "path": null,
+          "title": "Untitled-1",
+          "view": {
+            "contributionsState": {
+              "editor.contrib.folding": {
+                "foldedImports": false,
+                "lineCount": 1,
+                "provider": "indent"
+              },
+              "editor.contrib.wordHighlighter": false
+            },
+            "cursorState": [
+              {
+                "inSelectionMode": false,
+                "position": {
+                  "column": 27,
+                  "lineNumber": 1
+                },
+                "selectionStart": {
+                  "column": 27,
+                  "lineNumber": 1
+                }
+              }
+            ],
+            "viewState": {
+              "firstPosition": {
+                "column": 1,
+                "lineNumber": 1
+              },
+              "firstPositionDeltaTop": 0,
+              "scrollLeft": 0
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "language": "markdown",
+          "path": "@PROJ@/notes.md",
+          "view": {
+            "contributionsState": {
+              "editor.contrib.folding": {
+                "foldedImports": false,
+                "lineCount": 4,
+                "provider": "indent"
+              },
+              "editor.contrib.wordHighlighter": false
+            },
+            "cursorState": [
+              {
+                "inSelectionMode": false,
+                "position": {
+                  "column": 1,
+                  "lineNumber": 1
+                },
+                "selectionStart": {
+                  "column": 1,
+                  "lineNumber": 1
+                }
+              }
+            ],
+            "viewState": {
+              "firstPosition": {
+                "column": 1,
+                "lineNumber": 1
+              },
+              "firstPositionDeltaTop": 0,
+              "scrollLeft": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "active": 0,
+      "tabs": [
+        {
+          "kind": "text",
+          "language": "markdown",
+          "path": "@PROJ@/notes.md",
+          "view": {
+            "contributionsState": {
+              "editor.contrib.folding": {
+                "foldedImports": false,
+                "lineCount": 4,
+                "provider": "indent"
+              },
+              "editor.contrib.wordHighlighter": false
+            },
+            "cursorState": [
+              {
+                "inSelectionMode": false,
+                "position": {
+                  "column": 1,
+                  "lineNumber": 1
+                },
+                "selectionStart": {
+                  "column": 1,
+                  "lineNumber": 1
+                }
+              }
+            ],
+            "viewState": {
+              "firstPosition": {
+                "column": 1,
+                "lineNumber": 1
+              },
+              "firstPositionDeltaTop": 0,
+              "scrollLeft": 0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "orientation": "row"
+}

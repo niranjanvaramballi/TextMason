@@ -7,9 +7,11 @@ use crate::document::{Document, ENCODINGS};
 use crate::editor::{DisplayMap, EditorModel, Selection};
 use crate::form::Form;
 use crate::hot_exit::Recovered;
+use crate::instance::{self, Request, Target};
 use crate::services::Services;
 use chrono::{DateTime, Local};
-use gpui::{AppContext, AsyncApp, Context, ExternalPaths, Task, WeakEntity};
+use futures::{channel::mpsc::UnboundedReceiver, StreamExt};
+use gpui::{AppContext, AsyncApp, Context, ExternalPaths, Task, WeakEntity, WindowHandle};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -95,26 +97,20 @@ impl Workbench {
         let (svc, hot) = (self.services.clone(), self.lifecycle.hot_exit.clone());
         let restore = self.ed.settings["window.restoreSession"] != false;
         cx.spawn(async move |this, cx| {
-            let session = if restore { svc.call("store:get", vec![json!("session")]).await.unwrap_or(Value::Null) } else { Value::Null };
+            let kept = svc.call("store:get", vec![json!("session")]).await.unwrap_or(Value::Null);
+            // the layout of the window comes back with or without the files
+            let panel = kept["panel"].clone();
+            let session = if restore { kept } else { Value::Null };
             let h = hot.clone();
             let mut left = cx.background_spawn(async move { h.left_over() }).await;
             restore_session(&this, &svc, &session, &mut left, cx).await;
             if let Ok(rest) = this.update(cx, |w, cx| w.restore_left(left, cx)) {
                 rest.await;
             }
-            for a in args {
-                let (path, at) = split_position(&a, |p| Path::new(p).exists());
-                let path = std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path));
-                if path.is_dir() {
-                    let _ = this.update(cx, |w, cx| w.open_folder(path, cx));
-                    continue;
-                }
-                let _ = open_one(&this, &svc, path, cx).await;
-                if let Some((line, col)) = at {
-                    let _ = this.update(cx, |w, cx| w.go_to(line - 1, col - 1, cx));
-                }
-            }
+            let kept_folder = session["folder"].as_str().filter(|f| Path::new(f).is_dir()).map(String::from);
+            let folder = open_targets(&this, &svc, instance::targets(&args, &std::env::current_dir().unwrap_or_default()), cx).await.or(kept_folder);
             let _ = this.update(cx, |w, cx| {
+                w.restore_panel(&panel, folder, cx);
                 w.ed.files.keeping = true;
                 w.watch_open_files();
                 cx.notify();
@@ -165,11 +161,12 @@ impl Workbench {
         if let Some(tabs) = groups.first_mut().and_then(|g| g["tabs"].as_array_mut()) {
             tabs.extend(self.ed.files.large.iter().map(|p| json!({ "path": p, "title": name_of(&p.to_string_lossy()), "kind": "large" })));
         }
-        json!({ "folder": self.state.explorer.root, "orientation": if self.state.groups.stacked { "column" } else { "row" }, "groups": groups, "focused": self.state.groups.focused, "blockSelect": self.state.look.block_select })
+        json!({ "folder": self.state.explorer.root, "orientation": if self.state.groups.stacked { "column" } else { "row" }, "groups": groups, "focused": self.state.groups.focused, "blockSelect": self.state.look.block_select, "panel": self.panel_kept })
     }
 
     /// Write the session at once; the app is about to end.
     pub(super) fn save_session_now(&mut self) {
+        self.save_place();
         if self.ed.files.keeping {
             let s = self.session();
             if let Err(e) = self.services.call_blocking("store:set", vec![json!("session"), s]) {
@@ -194,6 +191,9 @@ impl Workbench {
                 }
                 if let Some(p) = path {
                     self.remember("files", &p.to_string_lossy());
+                }
+                if before.is_none() {
+                    self.warn_lossy(*id, cx);
                 }
                 // another name can mean another language and other rules
                 if before.is_some() {
@@ -235,7 +235,7 @@ impl Workbench {
             return;
         }
         // what changes only by moving the caret is written when the app closes
-        let sig = json!([self.ed.files.folder, self.state.groups.list.iter().map(|g| json!([g.tabs, g.active])).collect::<Vec<_>>(), self.dirty_docs(), self.state.groups.stacked, self.state.look.block_select, self.ed.files.large]);
+        let sig = json!([self.ed.files.folder, self.state.groups.list.iter().map(|g| json!([g.tabs, g.active])).collect::<Vec<_>>(), self.dirty_docs(), self.state.groups.stacked, self.state.look.block_select, self.ed.files.large, self.panel_kept]);
         if sig == self.ed.files.saved {
             return;
         }
@@ -402,9 +402,15 @@ impl Workbench {
         if !keep_active {
             self.tools_close_panes(cx);
         }
+        self.close_tabs(ids, keep_active, cx);
+    }
+
+    /// Close these documents one after another. `here`: only their tabs in the group with the keyboard, when the other
+    /// group shows them too.
+    pub(super) fn close_tabs(&mut self, ids: Vec<u64>, here: bool, cx: &mut Context<Self>) {
         self.flow(cx, move |f| async move {
             for id in ids {
-                let elsewhere = f.update(|w, _| keep_active && w.state.groups.list.iter().enumerate().any(|(i, g)| i != w.state.groups.focused && g.tabs.contains(&id)))?;
+                let elsewhere = f.update(|w, _| here && w.state.groups.list.iter().enumerate().any(|(i, g)| i != w.state.groups.focused && g.tabs.contains(&id)))?;
                 if elsewhere {
                     f.update(|w, _| w.state.remove_tab(id));
                 } else if !f.close(id).await? {
@@ -471,9 +477,30 @@ impl Workbench {
 
     // ---- about the active file
 
+    /// Say why a file that did not decode cleanly cannot be edited, and what can be done.
+    pub(super) fn warn_lossy(&mut self, id: u64, cx: &mut Context<Self>) {
+        let of_server = |d: &Document| d.path.as_ref().is_some_and(|p| p.to_string_lossy().contains("://"));
+        let Some(d) = self.state.index_of(id).map(|i| &self.state.docs[i].doc).filter(|d| !d.lossless && d.locked && !of_server(d)) else { return };
+        let text = format!("{}: this file did not decode cleanly as {}. It is read-only to protect its bytes.", d.title(), d.encoding_label());
+        let answer = self.notice(text, true, ["Reopen with Encoding…", "Hex View", "Edit Anyway"].map(String::from).to_vec(), cx);
+        self.flow(cx, move |f| async move {
+            let button = answer.await.ok()??;
+            f.update(|w, cx| {
+                let Some(i) = w.state.index_of(id) else { return };
+                w.state.activate(i);
+                match button {
+                    0 => w.pick_encoding(false, cx),
+                    1 => w.toggle_hex(cx),
+                    _ => w.state.docs[i].doc.unlock(),
+                }
+            })
+        });
+    }
+
     pub fn toggle_read_only(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.state.doc_mut().filter(|d| !d.doc.scratch) else { return };
         d.doc.model.read_only = !d.doc.model.read_only;
+        d.doc.locked = false;
         let text = format!("{} is {}", d.doc.title(), if d.doc.model.read_only { "read-only" } else { "writable" });
         self.report(text, false, cx);
     }
@@ -628,6 +655,46 @@ async fn open_one(this: &WeakEntity<Workbench>, svc: &Services, path: PathBuf, c
         }
     })
     .ok()?
+}
+
+/// Open what a command line named, and return the folder if there was one.
+async fn open_targets(this: &WeakEntity<Workbench>, svc: &Services, targets: Vec<Target>, cx: &mut AsyncApp) -> Option<String> {
+    let mut folder = None;
+    for Target { path, at } in targets {
+        if path.is_dir() {
+            folder = Some(path.to_string_lossy().into_owned());
+            let _ = this.update(cx, |w, cx| w.open_folder(path, cx));
+            continue;
+        }
+        let _ = open_one(this, svc, path, cx).await;
+        if let Some((line, col)) = at {
+            let _ = this.update(cx, |w, cx| w.go_to(line - 1, col - 1, cx));
+        }
+    }
+    folder
+}
+
+/// Files of later starts open in this window, which comes to the front (crate::instance).
+pub(super) async fn take_requests(window: WindowHandle<Workbench>, mut requests: UnboundedReceiver<Request>, cx: &mut AsyncApp) {
+    while let Some(r) = requests.next().await {
+        let shown = window.update(cx, |w, window, cx| {
+            window.activate_window();
+            cx.activate(true);
+            (cx.weak_entity(), w.services.clone())
+        });
+        // a closed window: `taken` is dropped, and the other start opens its own
+        let Ok((this, svc)) = shown else { return };
+        let _ = r.taken.send(());
+        // the last session comes back first, or its tabs would cover the new ones
+        while this.update(cx, |w, _| !w.ed.files.keeping).unwrap_or(false) {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+        }
+        open_targets(&this, &svc, r.targets, cx).await;
+        let _ = this.update(cx, |w, cx| {
+            w.watch_open_files();
+            cx.notify();
+        });
+    }
 }
 
 async fn restore_session(this: &WeakEntity<Workbench>, svc: &Services, session: &Value, left: &mut Vec<Recovered>, cx: &mut AsyncApp) {

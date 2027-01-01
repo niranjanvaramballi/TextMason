@@ -287,6 +287,7 @@ impl Workbench {
         let small = |s: String| div().text_size(px(11.)).text_color(hex(t.muted)).child(s);
         let row = div()
             .id(SharedString::from(format!("ext-{}", x.id)))
+            .debug_selector(|| format!("ext-{}", x.id))
             .px_3()
             .py_1()
             .flex()

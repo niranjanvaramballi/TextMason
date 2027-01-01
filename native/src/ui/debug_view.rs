@@ -438,7 +438,7 @@ impl Workbench {
     // ---- drawing
 
     fn debug_field(&self, id: &'static str, f: DebugField, placeholder: &str, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        field_view(self.state.debug.field(f), self.state.focus == Focus::Debug(f), placeholder, t).id(id).flex_1().min_w_0().on_click(cx.listener(move |this, _, w: &mut Window, cx| {
+        field_view(self.state.debug.field(f), self.state.focus == Focus::Debug(f), placeholder, t).id(id).debug_selector(|| id.into()).flex_1().min_w_0().on_click(cx.listener(move |this, _, w: &mut Window, cx| {
             this.state.focus = Focus::Debug(f);
             w.focus(&this.focus_handle, cx);
             cx.notify();

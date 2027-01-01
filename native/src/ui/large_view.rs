@@ -278,7 +278,7 @@ impl Render for LargeView {
             .child("Large File Viewer")
             .child(div().px_2().text_color(hex(t.muted)).child(self.status()))
             .child(div().w(px(110.)).child(self.line_field.clone()))
-            .child(div().w(px(230.)).child(self.find_field.clone()))
+            .child(div().w(px(230.)).debug_selector(|| "large-find".into()).child(self.find_field.clone()))
             .child(div().flex_1())
             .child(action_button("large-as-text", "Open as Text", false, &t).on_click(cx.listener(|v, _, _, cx| {
                 let path = v.path.clone();

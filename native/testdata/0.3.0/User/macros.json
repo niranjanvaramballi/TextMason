@@ -1,0 +1,14 @@
+{
+  "macros": [
+    {
+      "name": "Bang",
+      "steps": [
+        {
+          "t": "type",
+          "text": "!!"
+        }
+      ],
+      "created": 1798684200000
+    }
+  ]
+}

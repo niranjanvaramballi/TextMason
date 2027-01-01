@@ -520,7 +520,8 @@ impl State {
     /// ---- the commands of extensions come and go (ui::ext_host)
     pub fn set_command_titles(&mut self, titles: Vec<String>) {
         self.command_titles = titles;
-        self.palette.items.clear();
+        // the list can change while the palette is open, such as right after the start
+        self.palette.items = if self.palette.open { workspace::filter(&self.command_titles.iter().map(String::as_str).collect::<Vec<_>>(), &self.palette.query.text()) } else { vec![] };
         self.palette.selected = 0;
     }
 

@@ -395,6 +395,8 @@ const MORE: &[(&str, &str)] = &[
     ("editor.action.previousMatchFindAction", "Find: Find Previous"),
     ("editor.action.triggerSuggest", "Edit: Trigger Completion"),
     ("editor.action.showHover", "Go: Show Hover"),
+    ("java.gotoClass", "Java: Go to Java Class…"),
+    ("editor.action.peekDefinition", "Go: Peek Definition"),
     ("workbench.switchDocumentBack", "View: Switch Document (backwards)…"),
     ("workbench.openSettingsJson", "Preferences: Open Settings (JSON)"),
     ("workbench.keybindingsJson", "Preferences: Open Keyboard Shortcuts (JSON)"),
@@ -486,12 +488,8 @@ mod tests {
     #[test]
     fn every_menu_command_exists() {
         let missing: Vec<String> = commands().into_iter().filter(|(_, id, _)| title_of(id).is_none()).map(|(l, id, _)| format!("{l} ({id})")).collect();
-        let unexpected: Vec<_> = missing.iter().filter(|m| !NOT_THERE.contains(&m.as_str())).collect();
-        assert!(unexpected.is_empty(), "commands without a palette entry: {unexpected:?}");
+        assert!(missing.is_empty(), "commands without a palette entry: {missing:?}");
     }
-
-    /// Belong to features that are not part of the native app yet.
-    const NOT_THERE: &[&str] = &["Rebuild Java Index (java.reindex)"];
 
     #[test]
     fn ids_and_titles_go_both_ways() {

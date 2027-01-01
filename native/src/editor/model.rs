@@ -69,8 +69,9 @@ struct Entry {
     kind: Kind,
 }
 
-/// Oldest undo steps are dropped past this many.
-const HISTORY_LIMIT: usize = 5_000;
+/// Oldest undo steps are dropped past this many. FR-TP-017 asks for at least 20,000 (tests/uat_editing.rs); a step takes
+/// about 1 kB, so a full history takes about 25 MB. The unit tests go past the limit and use a small one.
+const HISTORY_LIMIT: usize = if cfg!(test) { 1_000 } else { 25_000 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {

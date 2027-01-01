@@ -40,10 +40,15 @@ russh-sftp = "4"
 rand = "0.10"
 async-trait = "0.1"
 
+# Compiles the Windows icon and version details with the system's resource compiler (MIT; as in Tauri).
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 tm-core.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+# net: the socket or pipe through which a second start hands over its files
+tokio = { workspace = true, features = ["net"] }
 tm-files = { path = "../crates/tm-files" }
 tm-search = { path = "../crates/tm-search" }
 tm-git = { path = "../crates/tm-git" }
@@ -71,7 +76,10 @@ tree-sitter-json = "0.24"
 tree-sitter-md = "0.5"
 tree-sitter-java = "0.23"
 # Native message boxes for Host::ask (callable from any thread; on Linux it talks to the XDG portal, no GTK).
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# common-controls-v6: buttons with their own words on Windows; needs the manifest that GPUI adds.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
+# The file:// addresses in which macOS names files to open (MIT/Apache; already in the tree).
+url = "2"
 futures = "0.3"
 anyhow = "1"
 

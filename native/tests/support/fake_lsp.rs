@@ -90,7 +90,7 @@ fn main() {
             "initialize" => reply(json!({ "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 2, "save": true }, "hoverProvider": true, "definitionProvider": true,
                 "completionProvider": { "triggerCharacters": ["."], "resolveProvider": true },
-                "renameProvider": { "prepareProvider": true }, "referencesProvider": true, "implementationProvider": true, "documentSymbolProvider": true, "workspaceSymbolProvider": true,
+                "renameProvider": { "prepareProvider": true }, "referencesProvider": true, "documentHighlightProvider": true, "implementationProvider": true, "documentSymbolProvider": true, "workspaceSymbolProvider": true,
                 "documentFormattingProvider": true, "documentRangeFormattingProvider": true, "codeActionProvider": { "resolveProvider": true },
                 "signatureHelpProvider": { "triggerCharacters": ["(", ","] }, "executeCommandProvider": { "commands": ["fake.edit"] },
             } })),
@@ -113,11 +113,21 @@ fn main() {
                 let w = word(&text, at);
                 reply(if w.is_empty() { Value::Null } else { json!({ "contents": { "kind": "markdown", "value": format!("**{w}** is a word") } }) })
             }
+            // only where it is the name of a variable; nothing for other words
+            "textDocument/documentHighlight" => {
+                let w = word(&text, at);
+                let list: Vec<Value> = text.match_indices(&format!("let {w}")).map(|(i, _)| json!({ "range": range(&text, i + 4, i + 4 + w.len()) })).collect();
+                reply(if list.is_empty() { Value::Null } else { json!(list) })
+            }
             "textDocument/definition" => {
                 let w = word(&text, at);
                 if w == "elsewhere" {
                     let other = uri.replace("main.fake", "other.fake");
                     reply(json!([{ "targetUri": other, "targetRange": range("", 0, 0), "targetSelectionRange": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 13 } } }]))
+                } else if w == "twice" {
+                    // the same place a second time is one place
+                    let here = json!({ "uri": uri, "range": range(&text, 4, 9) });
+                    reply(json!([here, here, { "uri": uri.replace("main.fake", "other.fake"), "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 13 } } }]))
                 } else {
                     reply(text.find(&format!("let {w}")).map_or(Value::Null, |i| json!({ "uri": uri, "range": range(&text, i + 4, i + 4 + w.len()) })))
                 }

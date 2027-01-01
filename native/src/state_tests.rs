@@ -257,3 +257,16 @@ fn input_target_follows_focus() {
     let mut e = state();
     assert!(e.target().is_none() && e.target_mut().is_none());
 }
+
+#[test]
+fn new_commands_keep_an_open_palette_filled() {
+    let mut s = State::new(vec!["Beta"]);
+    s.open_palette();
+    s.type_text("al");
+    assert!(s.palette.items.is_empty());
+    s.set_command_titles(vec!["Beta".into(), "Alpha".into()]);
+    assert_eq!(s.palette.items, [1], "what was typed still counts");
+    s.close_palette();
+    s.set_command_titles(vec!["Alpha".into()]);
+    assert!(s.palette.items.is_empty());
+}

@@ -205,6 +205,7 @@ impl Workbench {
                 div()
                     .id(("pane-tab", id as usize))
                     .debug_selector(|| format!("pane-tab-{}", p.title))
+                    .flex_none()
                     .h_full()
                     .flex()
                     .items_center()

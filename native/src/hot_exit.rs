@@ -1,7 +1,7 @@
-//! Crash recovery for unsaved text, on the file service's `hotexit:*` channels and in the same journal format as the
-//! Tauri app. Every window writes journals under its own session id (`native-<session>-<document>`) and holds a lock
-//! file while it runs, so a start-up only picks up journals whose window is gone: neither a second running window nor
-//! the Tauri app loses its own.
+//! Crash recovery for unsaved text, on the file service's `hotexit:*` channels. Every window writes journals under its
+//! own session id (`native-<session>-<document>`) and holds a lock file while it runs, so a start-up only picks up
+//! journals whose window is gone. Journals of the Tauri app (up to 0.3.0) have the same format and other ids; they are
+//! picked up as well, so unsaved text survives the upgrade.
 use crate::document::{disk_sig, DiskSig, Document};
 use crate::services::Services;
 use serde_json::{json, Value};
@@ -153,7 +153,7 @@ impl HotExit {
         }
     }
 
-    /// Journals of native windows that are no longer running.
+    /// Journals of windows that are no longer running, and of the versions before this one.
     pub fn left_over(&self) -> Vec<Recovered> {
         let dir = self.dir();
         let Ok(list) = self.svc.call_blocking("hotexit:list", vec![]) else { return vec![] };
@@ -164,7 +164,9 @@ impl HotExit {
             .filter_map(parse_journal)
             .filter(|j| match session_of(&j.id) {
                 Some(s) if s != self.session => !*running.entry(s.to_string()).or_insert_with(|| is_running(&dir, s)),
-                _ => false,
+                Some(_) => false,
+                // written by the Tauri app, up to version 0.3.0: this one takes its place
+                None => true,
             })
             .collect()
     }
@@ -195,7 +197,7 @@ mod tests {
         assert_eq!(session_of("native-12_99_0-3"), Some("12_99_0"));
         assert_eq!(session_of("native--3"), None);
         assert_eq!(session_of("native-12-"), None);
-        assert_eq!(session_of("d7"), None, "a journal of the Tauri app");
+        assert_eq!(session_of("d7"), None, "a journal of version 0.3.0");
     }
 
     #[test]
@@ -216,8 +218,6 @@ mod tests {
         let first = HotExit::new(svc.clone());
         let id = first.id_for(1);
         first.write(&id, journal_of(&id, &Document::untitled(1), "draft".into())).unwrap();
-        // the Tauri app's own journal is not ours to touch
-        svc.call_blocking("hotexit:write", vec![json!("d1"), json!({"id": "d1", "text": "tauri"})]).unwrap();
         let second = HotExit::new(svc.clone());
         assert!(second.left_over().is_empty(), "the first window is still running");
         first.keep();
@@ -227,7 +227,19 @@ mod tests {
         second.forget(&id);
         assert!(second.left_over().is_empty());
         let names: Vec<String> = std::fs::read_dir(dir.join("HotExit")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["d1.json"]);
+        assert!(names.is_empty(), "{names:?}");
+    }
+
+    #[test]
+    fn unsaved_text_of_version_0_3_0_is_taken_over() {
+        let dir = tm_core::testing::temp_dir("native-hot-old");
+        let h = HotExit::new(services(&dir));
+        std::fs::create_dir_all(dir.join("HotExit")).unwrap();
+        std::fs::write(dir.join("HotExit").join("mm2re7zj3l9j.json"), include_str!("../testdata/0.3.0/HotExit/mm2re7zj3l9j.json")).unwrap();
+        let left = h.left_over();
+        assert_eq!(left.iter().map(|j| (j.id.as_str(), j.text.as_str(), j.title.as_str())).collect::<Vec<_>>(), [("mm2re7zj3l9j", "draft that was never saved", "Untitled-1")]);
+        h.forget("mm2re7zj3l9j");
+        assert!(h.left_over().is_empty());
     }
 
     #[test]

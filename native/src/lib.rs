@@ -3,6 +3,10 @@
 pub mod document;
 pub mod editor;
 pub mod host;
+pub mod instance;
+pub mod migrate;
+pub mod startup;
+pub mod win_state;
 pub mod services;
 pub mod state;
 pub mod syntax;

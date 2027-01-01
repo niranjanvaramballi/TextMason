@@ -1,0 +1,10 @@
+[
+  {
+    "key": "Ctrl+Alt+U",
+    "command": "text.upper"
+  },
+  {
+    "key": "Ctrl+Alt+9",
+    "command": "macro.run.bang"
+  }
+]

@@ -76,6 +76,43 @@ fn without_the_session_setting_nothing_comes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_bottom_panel_comes_back_as_it_was(cx: &mut TestAppContext) {
+    // with or without the files of the session
+    let (wb, vcx, dir) = setup_with(cx, "native-panel-kept", r#"{"lsp.enabled": false, "window.restoreSession": false}"#);
+    start(vcx, &wb, &[]);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("terminal-panel").map(|b| f32::from(b.size.height))
+    };
+    let console = |cx: &mut VisualTestContext, wb: &Entity<Workbench>| wb.read_with(cx, |w, _| w.state.debug.console_open);
+    assert_eq!((shown(vcx), console(vcx, &wb)), (None, false));
+    vcx.simulate_keystrokes("ctrl-`");
+    let usual = shown(vcx).unwrap();
+    let edge = vcx.debug_bounds("terminal-edge").unwrap().center();
+    let to = gpui::point(edge.x, edge.y - gpui::px(60.));
+    vcx.simulate_mouse_down(edge, gpui::MouseButton::Left, Default::default());
+    vcx.simulate_mouse_move(to, gpui::MouseButton::Left, Default::default());
+    vcx.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    assert_eq!(shown(vcx), Some(usual + 60.));
+    assert!(vcx.simulate_close());
+
+    let (wb, vcx) = next_start(cx, &dir, &[]);
+    assert_eq!((shown(vcx), console(vcx, &wb)), (Some(usual + 60.), false));
+    wait_until(vcx, &wb, "started", |w| w.ed.files.keeping);
+    wait_for(vcx, "a shell in it", |cx| wb.read_with(cx, |w, cx| !w.terminal.read(cx).panel.tabs.is_empty()));
+    vcx.simulate_keystrokes("ctrl-n");
+    vcx.simulate_input("typed");
+    assert_eq!(text(vcx, &wb), "typed", "the keyboard is in the editor");
+    vcx.simulate_keystrokes("ctrl-z ctrl-j ctrl-shift-y");
+    assert_eq!((shown(vcx), console(vcx, &wb)), (None, true));
+    assert!(vcx.simulate_close());
+    let (wb, vcx) = next_start(cx, &dir, &[]);
+    assert_eq!((shown(vcx), console(vcx, &wb)), (None, true));
+    vcx.simulate_keystrokes("ctrl-`");
+    assert_eq!(shown(vcx), Some(usual + 60.), "the height is kept while it is hidden");
+}
+
+#[gpui::test]
 fn closing_reopening_and_recent_files(cx: &mut TestAppContext) {
     let (wb, cx, dir) = setup(cx, "native-reopen");
     let files: Vec<PathBuf> = ["a.txt", "b.txt", "c.txt"].iter().map(|n| dir.join(n)).collect();

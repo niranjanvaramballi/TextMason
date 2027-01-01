@@ -1,4 +1,4 @@
-use super::super::testkit::{answer, open, setup, setup_with, text, wait_for, wait_until};
+use super::super::testkit::{answer, open, setup, setup_with, status, text, wait_for, wait_until};
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 use std::path::Path;
@@ -111,12 +111,57 @@ fn closing_a_tab_asks_and_saves(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_that_did_not_decode_is_locked_until_the_user_decides(cx: &mut TestAppContext) {
+    let (wb, cx, dir) = setup(cx, "native-lossy");
+    let file = dir.join("a.txt");
+    let bytes = b"\xef\xbb\xbfone \xff\xfe two".to_vec();
+    std::fs::write(&file, &bytes).unwrap();
+    let press = |cx: &mut VisualTestContext, button: usize| {
+        let id = wb.read_with(cx, |w, _| {
+            let n = &w.tools.notices.open;
+            assert!(n.len() == 1 && n[0].text.contains("a.txt: this file did not decode cleanly") && n[0].buttons == ["Reopen with Encoding…", "Hex View", "Edit Anyway"]);
+            n[0].id
+        });
+        wb.update(cx, |w, cx| w.answer_notice(id, Some(button), cx));
+        cx.run_until_parked();
+    };
+    open(cx, &wb, &file);
+    cx.run_until_parked();
+    let before = text(cx, &wb);
+    cx.simulate_input("X");
+    assert_eq!(text(cx, &wb), before);
+    press(cx, 2);
+    cx.simulate_input("X");
+    assert_eq!(text(cx, &wb), format!("X{before}"));
+    // the bytes are still in danger, so the save asks as before
+    cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(answer(cx, "Cancel"), "a.txt did not decode cleanly.");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    cx.simulate_keystrokes("ctrl-z ctrl-w");
+    wait_until(cx, &wb, "closed", |w| w.state.docs.is_empty());
+
+    open(cx, &wb, &file);
+    cx.run_until_parked();
+    press(cx, 0);
+    wb.read_with(cx, |w, _| assert!(w.state.prompt.is_some(), "the list of encodings"));
+    cx.simulate_input("Windows 1252");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &wb, "read again", |w| w.state.doc().is_some_and(|d| d.doc.encoding == "windows1252" && !d.doc.locked));
+    cx.simulate_input("X");
+    assert!(text(cx, &wb).starts_with('X'));
+}
+
+#[gpui::test]
 fn read_only_files_offer_overwrite_or_save_as(cx: &mut TestAppContext) {
     let (wb, cx, dir) = setup(cx, "native-readonly");
     let file = dir.join("a.txt");
     std::fs::write(&file, "one").unwrap();
     set_readonly(&file, true);
     open(cx, &wb, &file);
+    cx.simulate_input("X");
+    assert_eq!(text(cx, &wb), "one", "locked until the user says otherwise");
+    assert_eq!(status(cx, &wb), "a.txt is read-only");
+    wb.update(cx, |w, cx| w.toggle_read_only(cx));
     cx.simulate_input("X");
     cx.simulate_keystrokes("ctrl-s");
     assert_eq!(answer(cx, "Cancel"), "a.txt is read-only.");
@@ -132,6 +177,7 @@ fn read_only_files_offer_overwrite_or_save_as(cx: &mut TestAppContext) {
     assert_eq!((read(&file), read(&copy)), ("one".to_string(), "Xone".to_string()));
 
     open(cx, &wb, &file);
+    wb.update(cx, |w, cx| w.toggle_read_only(cx));
     cx.simulate_input("Y");
     cx.simulate_keystrokes("ctrl-s");
     answer(cx, "Overwrite");

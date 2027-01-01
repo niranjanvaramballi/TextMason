@@ -85,7 +85,14 @@ This container has 2 cores, no GPU and Rust 1.97. The answer is yes, with one lo
   - `emit` sends into a channel that the workbench drains.
   - `user_data` uses the same folder logic as the Tauri app (portable marker, otherwise
     `<data dir>/com.textmason.app`), so both apps share settings while they are built in parallel.
-  - `ask` shows an `rfd` message box.
+  - `ask` shows an `rfd` message box on Windows and macOS. On Linux, where `rfd` needs `zenity`, the window shows the
+    question (`Workbench::on_question`).
+- Starting and ending:
+  - `instance.rs`: one running program per settings folder. A later start sends its paths and positions to the first
+    through a private socket or pipe (`instance.lock`, `instance.json` in the settings folder) and ends.
+  - `win_state.rs`: place, size and maximised state in `window-state.json`, checked against the connected screens.
+    `ui/x11_place.rs` puts them into effect on X11, where window managers place new windows themselves.
+  - `startup.rs`: a message box when no window can open, for example without a graphics driver.
 - Pure, unit-tested layers:
   - `editor/`: rope, selections, multiple cursors, undo/redo, find/replace.
   - `syntax.rs`: tree-sitter, incremental, highlights only the visible lines.
@@ -113,6 +120,10 @@ This container has 2 cores, no GPU and Rust 1.97. The answer is yes, with one lo
     straight-line async code; `quick_pick`, `results_view`, `notices` and `context_menu` are what such commands show.
   - `ext_host.rs`: the extension host's requests, and what extensions add (`ext_points.rs` reads the manifests' part,
     `monarch.rs` runs their grammars). `preview_pane.rs` draws `markdown.rs` blocks beside the editor.
+  - `peek.rs`: where a name is defined (language server, else the Java index), and the Peek Definition panel. The editor
+    leaves room for it between two rows (`EditorLayout::gap`); use `row_top` and `row_at` to go between rows and pixels.
+  - `java_view.rs`: the Java index of the open folder (`java.*` channels of `tm-search`). `occurrences.rs` marks the other
+    uses of the name at the caret, and `tab_menu.rs` is the menu of the document tabs.
   - `assets.rs`: SVG icons embedded in the binary.
 
 ## Build and run

@@ -63,6 +63,12 @@ impl Services {
         self.languages.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Run something that starts tasks on the service runtime.
+    pub fn enter<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _guard = self.rt.enter();
+        f()
+    }
+
     /// Start the background parts of the services (file watcher).
     pub fn start(&self) {
         let _guard = self.rt.enter();

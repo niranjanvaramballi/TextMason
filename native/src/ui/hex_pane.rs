@@ -702,9 +702,11 @@ impl Flow {
             ReadOutcome::Text { encoding, bom, eol, .. } | ReadOutcome::Chunked { encoding, bom, eol, .. } => (encoding, bom, eol),
             _ => return Err(format!("{} cannot be shown as text", path.display())),
         };
+        let read_only = answer["readonly"] == true;
         let (lossless, disk) = (answer["lossless"].as_bool().unwrap_or(false), disk_sig(&answer));
         let mut doc = Document::open(path, &self.whole_text(answer).await?, encoding, bom, eol);
         doc.lossless = lossless;
+        doc.lock_for(read_only);
         doc.disk = disk;
         Ok(doc)
     }

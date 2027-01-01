@@ -17,11 +17,12 @@ for (const n of [...names].sort()) {
 
 out += '# Spelling dictionary\n\n## dictionary-en\n\n```\n' + fs.readFileSync('crates/tm-spell/dict/LICENSE-dictionary-en', 'utf8').trim() + '\n```\n\n';
 
-// Everything reachable from the app crate through normal dependencies (no build scripts, tests or proc macros).
+// Everything reachable from the app crates through normal dependencies (no build scripts, tests or proc macros).
 const meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked'], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 const pkgs = new Map(meta.packages.map((p) => [p.id, p])); const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
 const seen = new Set(); const isMacro = (p) => p.targets.some((t) => t.kind.includes('proc-macro'));
-(function walk(id) { if (seen.has(id) || isMacro(pkgs.get(id))) return; seen.add(id); for (const d of nodes.get(id).deps) if (d.dep_kinds.some((k) => k.kind === null)) walk(d.pkg); })(meta.packages.find((p) => p.name === 'textmason').id);
+const walkCrate = (id) => { if (seen.has(id) || isMacro(pkgs.get(id))) return; seen.add(id); for (const d of nodes.get(id).deps) if (d.dep_kinds.some((k) => k.kind === null)) walkCrate(d.pkg); };
+for (const app of ['textmason', 'textmason-native']) walkCrate(meta.packages.find((p) => p.name === app).id); // the native app replaces the first one
 const crates = [...seen].map((id) => pkgs.get(id)).filter((p) => p.source).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 const OK = /^(MIT(-0)?|Apache-2\.0( WITH LLVM-exception)?|BSD-[123]-Clause|ISC|Zlib|0BSD|CC0-1\.0|Unlicense|Unicode-3\.0|Unicode-DFS-2016|BSL-1\.0|MPL-2\.0|CDLA-Permissive-2\.0|bzip2-1\.0\.6)$/;
 const allowed = (l) => (l || '').replace(/[()]/g, '').replace(/\//g, ' OR ').split(/\s+OR\s+/).some((alt) => alt.split(/\s+AND\s+/).every((x) => OK.test(x.trim())));

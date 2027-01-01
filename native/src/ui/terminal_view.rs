@@ -200,7 +200,10 @@ impl TerminalView {
                 match created {
                     Ok(v) => match v["id"].as_u64().map(|id| id | mark) {
                         Some(id) => {
+                            // the panel may have been hidden while the shell was starting: it stays hidden
+                            let visible = t.panel.visible;
                             let reply = t.panel.add(id, v["shell"].as_str().or(v["title"].as_str()).unwrap_or("shell"), cols, rows);
+                            t.panel.visible = visible;
                             if let (0, Some(cwd)) = (mark, v["cwd"].as_str()) {
                                 t.started_in.insert(id, cwd.into());
                             }
@@ -426,11 +429,20 @@ impl TerminalView {
         .detach();
     }
 
+    /// The most the panel can take of a window.
+    fn max_height(window_height: Pixels) -> f32 {
+        (window_height / px(1.) - MIN_ABOVE).max(MIN_HEIGHT)
+    }
+
+    /// A height from the last session.
+    pub(super) fn set_height(&mut self, height: f32) {
+        self.height = height.max(MIN_HEIGHT);
+    }
+
     /// The upper edge of the panel is being dragged.
     fn drag_edge(&mut self, y: Pixels, window_height: Pixels, cx: &mut Context<Self>) {
         if let Some((from, height)) = self.sizing {
-            let max = (window_height / px(1.) - MIN_ABOVE).max(MIN_HEIGHT);
-            self.height = (height + (from - y) / px(1.)).clamp(MIN_HEIGHT, max);
+            self.height = (height + (from - y) / px(1.)).clamp(MIN_HEIGHT, Self::max_height(window_height));
             cx.notify();
         }
     }
@@ -502,7 +514,7 @@ impl TerminalView {
                 }))
         });
         let tool = |id: &'static str, label: &'static str| {
-            div().id(id).px_2().h(px(22.)).flex().items_center().rounded_sm().text_color(hex(t.muted)).cursor_pointer().hover(|s| s.bg(hex(t.hover))).child(label)
+            div().id(id).debug_selector(|| id.into()).px_2().h(px(22.)).flex().items_center().rounded_sm().text_color(hex(t.muted)).cursor_pointer().hover(|s| s.bg(hex(t.hover))).child(label)
         };
         div()
             .h(px(30.))
@@ -543,8 +555,10 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        // the window can be smaller than when the height was chosen
+        let height = self.height.min(Self::max_height(window.viewport_size().height));
         let body = div()
             .id("terminal-body")
             .key_context(CONTEXT)
@@ -563,12 +577,12 @@ impl Render for TerminalView {
             .child(TerminalElement { view: cx.entity() });
         let edge = div().id("terminal-edge").debug_selector(|| "terminal-edge".into()).absolute().top(px(-2.)).left_0().w_full().h(px(5.)).cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                this.sizing = Some((e.position.y, this.height));
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                this.sizing = Some((e.position.y, height));
                 cx.stop_propagation();
             }),
         );
-        div().relative().h(px(self.height)).flex_none().flex().flex_col().border_t_1().border_color(hex(t.border)).bg(hex(t.bg)).child(self.header(&t, cx)).child(body).child(edge)
+        div().debug_selector(|| "terminal-panel".into()).relative().h(px(height)).flex_none().flex().flex_col().border_t_1().border_color(hex(t.border)).bg(hex(t.bg)).child(self.header(&t, cx)).child(body).child(edge)
     }
 }
 

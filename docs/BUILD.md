@@ -43,3 +43,13 @@ To release a new version, change it in `Cargo.toml`, `package.json` and `src-tau
 
 ## The native UI (preview)
 `native/` is the UI rewritten in Rust with GPUI, without a web view. See [native/GPUI-NOTES.md](native/GPUI-NOTES.md).
+
+Its installers are made by the small Rust program in `xtask/`. They are upgrades of the installers above: same identifiers, folders and file names. They are not published yet.
+```bash
+cargo xtask package                     # program and installers for this system, in target/<triple>/package/bundle
+cargo xtask package --version 0.4.0     # the same, numbered to try an upgrade before the version is raised
+cargo xtask check <program>             # no test code, no paths of the build machine, no missing runtime, under 50 MB
+cargo xtask publish <folder>            # puts installers into releases/<version>/ and stages them
+cargo test --manifest-path xtask/Cargo.toml
+```
+On Windows the packager downloads NSIS and WiX the first time. On Linux the packages need at least the C library of the system they were built on, so build releases on Ubuntu 22.04. The workflow for the change is [native/release-workflow.proposed.yml](native/release-workflow.proposed.yml).

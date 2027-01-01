@@ -428,6 +428,7 @@ fn group_id(g: Group) -> &'static str {
 fn small_button(id: &'static str, label: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(|| id.into())
         .px_2()
         .h(px(20.))
         .flex()
@@ -486,6 +487,7 @@ impl Render for ScmPanel {
                         .px_3()
                         .flex()
                         .gap_2()
+                        .child(small_button("scm-download", "Download Git", &t).on_click(|_, _, cx| cx.open_url("https://git-scm.com/downloads")))
                         .child(small_button("scm-locate", "Locate Git…", &t).on_click(cx.listener(|s, _, _, cx| s.locate_git(cx))))
                         .child(small_button("scm-check", "Check Again", &t).on_click(cx.listener(|s, _, _, cx| s.refresh(cx)))),
                 )
@@ -519,6 +521,7 @@ impl Render for ScmPanel {
                 let message = field_keys(
                     div()
                         .id("scm-message")
+                        .debug_selector(|| "scm-message".into())
                         .key_context(COMMIT_BOX)
                         .track_focus(&self.message_focus)
                         .cursor(gpui::CursorStyle::IBeam)

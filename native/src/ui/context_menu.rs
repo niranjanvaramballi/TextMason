@@ -1,5 +1,5 @@
-//! The menu of the right mouse button in the editor: the usual commands and what extensions add. Up, Down, Enter and
-//! Escape work while it is open.
+//! The menu of the right mouse button: in the editor the usual commands and what extensions add, on a tab those of
+//! `tab_menu`. Up, Down, Enter and Escape work while it is open.
 use super::actions;
 use super::editor_element::hex;
 use super::workbench::Workbench;
@@ -7,11 +7,11 @@ use crate::editor::Motion;
 use crate::state::{EditCmd, Focus};
 use crate::theme::Theme;
 use gpui::prelude::*;
-use gpui::{anchored, deferred, div, px, Action, AnyElement, Context, MouseButton, MouseDownEvent, Pixels, Point};
+use gpui::{anchored, deferred, div, px, Action, AnyElement, Context, MouseButton, MouseDownEvent, Pixels, Point, Window};
 
 /// Titles of the commands in the menu; an empty one is a line between groups.
-const EDITOR: [&str; 14] = [
-    "Go: Go to Definition", "Language Servers: Find All References", "Language Servers: Rename Symbol", "Edit: Code Actions…", "", "Language: Format Document", "Language: Format Selection", "", "Edit: Cut", "Edit: Copy", "Edit: Paste", "",
+const EDITOR: [&str; 15] = [
+    "Go: Go to Definition", "Go: Peek Definition", "Language Servers: Find All References", "Language Servers: Rename Symbol", "Edit: Code Actions…", "", "Language: Format Document", "Language: Format Selection", "", "Edit: Cut", "Edit: Copy", "Edit: Paste", "",
     "Compare: Compare Selections", "View: Command Palette…",
 ];
 
@@ -19,13 +19,36 @@ pub struct Entry {
     /// Empty: a line between groups.
     pub label: String,
     keys: String,
-    action: Option<Box<dyn Action>>,
+    run: Option<Run>,
+}
+
+type Call = Box<dyn FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>)>;
+
+enum Run {
+    Command(Box<dyn Action>),
+    Call(Call),
+}
+
+impl Entry {
+    pub fn line() -> Self {
+        Self { label: String::new(), keys: String::new(), run: None }
+    }
+
+    pub fn call(label: &str, f: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static) -> Self {
+        Self { label: label.into(), keys: String::new(), run: Some(Run::Call(Box::new(f))) }
+    }
 }
 
 pub struct ContextMenu {
     at: Point<Pixels>,
     pub entries: Vec<Entry>,
     selected: Option<usize>,
+}
+
+impl ContextMenu {
+    pub fn new(at: Point<Pixels>, entries: Vec<Entry>) -> Self {
+        Self { at, entries, selected: None }
+    }
 }
 
 impl Workbench {
@@ -44,15 +67,15 @@ impl Workbench {
             .iter()
             .map(|title| {
                 let found = table.iter().find(|c| c.0 == *title);
-                Entry { label: title.split_once(": ").map_or("", |t| t.1).into(), keys: found.map_or(String::new(), |c| c.1.clone()), action: found.map(|c| (c.2)()) }
+                Entry { label: title.split_once(": ").map_or("", |t| t.1).into(), keys: found.map_or(String::new(), |c| c.1.clone()), run: found.map(|c| Run::Command((c.2)())) }
             })
             .collect();
         let extra = self.ext_menu();
         if !extra.is_empty() {
-            entries.push(Entry { label: String::new(), keys: String::new(), action: None });
+            entries.push(Entry::line());
         }
-        entries.extend(extra.into_iter().map(|(label, keys, action)| Entry { label, keys, action: Some(action) }));
-        self.tools.menu = Some(ContextMenu { at: e.position, entries, selected: None });
+        entries.extend(extra.into_iter().map(|(label, keys, action)| Entry { label, keys, run: Some(Run::Command(action)) }));
+        self.tools.menu = Some(ContextMenu::new(e.position, entries));
         cx.notify();
     }
 
@@ -64,7 +87,7 @@ impl Workbench {
             let mut i = from.unwrap_or(if down { n - 1 } else { 0 });
             for _ in 0..n {
                 i = if down { (i + 1) % n } else { (i + n - 1) % n };
-                if m.entries[i].action.is_some() {
+                if m.entries[i].run.is_some() {
                     return Some(i);
                 }
             }
@@ -84,11 +107,14 @@ impl Workbench {
     }
 
     fn run_menu(&mut self, i: usize, cx: &mut Context<Self>) {
-        let action = self.tools.menu.take().and_then(|mut m| m.entries.swap_remove(i).action);
-        if let Some(a) = action {
+        let run = self.tools.menu.take().and_then(|mut m| m.entries.swap_remove(i).run);
+        if let Some(run) = run {
             self.in_window(cx, move |w, window, cx| {
                 window.focus(&w.focus_handle, cx);
-                window.dispatch_action(a, cx);
+                match run {
+                    Run::Command(a) => window.dispatch_action(a, cx),
+                    Run::Call(f) => f(w, window, cx),
+                }
             });
         }
         cx.notify();

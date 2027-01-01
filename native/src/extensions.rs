@@ -58,7 +58,12 @@ fn contributions(c: &Value) -> Vec<(&'static str, String)> {
     KINDS
         .iter()
         .filter_map(|(label, list, field)| {
-            let names: Vec<&str> = c[*list].as_array()?.iter().filter_map(|x| x[*field].as_str()).collect();
+            // a command's id is what a shortcut of the user's own is made with
+            let name = |x: &Value| Some(match x["id"].as_str().filter(|_| *list == "commands") {
+                Some(id) => format!("{} ({id})", x[*field].as_str()?),
+                None => x[*field].as_str()?.to_string(),
+            });
+            let names: Vec<String> = c[*list].as_array()?.iter().filter_map(name).collect();
             (!names.is_empty()).then(|| (*label, names.join(", ")))
         })
         .collect()
@@ -80,7 +85,7 @@ impl Extension {
             warnings: strings(&v["warnings"]),
             permissions: permission_ids(&v["permissions"]),
             update: v["update"].as_str().map(String::from),
-            contributes: contributions(&v["contributes"]),
+            contributes: contributions(&v["contributes"]).into_iter().chain(Some(strings(&v["activationEvents"]).join(", ")).filter(|e| !e.is_empty()).map(|e| ("Starts on", e))).collect(),
         }
     }
 

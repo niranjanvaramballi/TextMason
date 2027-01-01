@@ -119,12 +119,39 @@ pub struct EditorLayout {
     pub lines: Vec<LaidLine>,
     /// The "…" after folded lines; a click opens the fold.
     pub fold_marks: Vec<(usize, Bounds<Pixels>)>,
+    /// Room kept free under a row for a panel between the lines (ui::peek).
+    pub gap: Option<Gap>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gap {
+    /// The screen row above the free room.
+    pub row: usize,
+    pub height: Pixels,
 }
 
 impl EditorLayout {
+    /// The upper edge of a screen row.
+    pub fn row_top(&self, row: usize) -> Pixels {
+        let gap = self.gap.filter(|g| row > g.row).map_or(px(0.), |g| g.height);
+        self.bounds.top() + self.line_height * (row as f32 - self.scroll_top) + gap
+    }
+
+    /// The screen row at a height of the window, and whether that is in the room under the row and not on it.
+    pub fn row_at(&self, y: Pixels) -> (usize, bool) {
+        let row = |y: Pixels| ((y - self.bounds.top()) / self.line_height + self.scroll_top).max(0.0) as usize;
+        match self.gap {
+            Some(g) if row(y) > g.row => {
+                let above = row(y - g.height);
+                (above.max(g.row), above <= g.row)
+            }
+            _ => (row(y), false),
+        }
+    }
+
     /// Text position (line, character column) under a window point; outside the text, the nearest one.
     pub fn position_at(&self, p: Point<Pixels>, line_count: usize) -> (usize, usize) {
-        let row = ((p.y - self.bounds.top()) / self.line_height + self.scroll_top).max(0.0) as usize;
+        let row = self.row_at(p.y).0;
         let (Some(first), Some(last)) = (self.lines.first(), self.lines.last()) else { return (0, 0) };
         let l = &self.lines[row.clamp(first.row, last.row) - first.row];
         let x = (p.x - self.text_left + self.scroll_left_px).max(px(0.));
@@ -137,7 +164,7 @@ impl EditorLayout {
     pub fn caret_bounds(&self, line: usize, col: usize) -> Option<Bounds<Pixels>> {
         let l = self.lines.iter().find(|l| l.line == line && col >= l.from && (l.last || col < l.from + l.map.len() - 1))?;
         let x = l.shaped.x_for_index(*l.map.get(col - l.from).unwrap_or(l.map.last()?));
-        let top = self.bounds.top() + self.line_height * (l.row as f32 - self.scroll_top);
+        let top = self.row_top(l.row);
         Some(Bounds::new(point(self.text_left + x - self.scroll_left_px, top), size(px(2.), self.line_height)))
     }
 }
@@ -184,7 +211,7 @@ pub fn severity_color(s: Severity, t: &Theme) -> u32 {
 }
 
 /// Highlight spans for each row, asking the parser once per stretch of neighbouring text.
-fn row_spans(doc: &Document, rows: &[RowSpan]) -> Vec<Vec<Span>> {
+pub(super) fn row_spans(doc: &Document, rows: &[RowSpan]) -> Vec<Vec<Span>> {
     let rope = doc.model.rope();
     let Some(syntax) = doc.syntax.as_ref().filter(|s| s.has_tree()) else {
         // ---- languages that are highlighted line by line (crate::udl)
@@ -320,6 +347,8 @@ impl Element for EditorElement {
         let primary = shown.primary;
         let primary_line = model.line_col(primary.head).0;
         let brackets = if focused && primary.is_empty() { model.matching_bracket(primary.head, |b| doc.is_literal(b)) } else { None };
+        // ---- the panel of Peek Definition stands between the lines (ui::peek)
+        let gap = wb.peek_gap(group, line_height);
         // ---- debugger hook (ui::debug_view): breakpoint dots and the line where execution is paused
         let line_range = rows.first().map_or(0, |r| r.line)..rows.last().map_or(0, |r| r.line + 1);
         let debug_marks = super::debug_view::gutter_marks(&wb.state, doc, line_range);
@@ -338,7 +367,7 @@ impl Element for EditorElement {
         let (mut laid, mut fold_marks) = (vec![], vec![]);
         for (k, (row, spans)) in rows.iter().zip(&spans).enumerate() {
             let line = row.line;
-            let top = bounds.top() - offset + line_height * k as f32;
+            let top = bounds.top() - offset + line_height * k as f32 + gap.filter(|g| first + k > g.row).map_or(px(0.), |g| g.height);
             let start = model.pos(line, 0) + row.from;
             let end = start + (row.to - row.from);
             let dl = display_line(&model.slice(start..end), spans, model.tab_size, MAX_DISPLAY_CHARS);
@@ -373,6 +402,12 @@ impl Element for EditorElement {
                 frame.quads.push(fill(whole_row, Hsla { a: 0.10, ..hex(BOOKMARK) }));
                 if row.from == 0 {
                     frame.marks.push(fill(Bounds::new(point(bounds.left() + px(3.), top + line_height * 0.2), size(px(4.), line_height * 0.6)), hex(BOOKMARK)).corner_radii(px(2.)));
+                }
+            }
+            // ---- the name at the caret, wherever else it is (ui::occurrences)
+            if group == wb.state.groups.focused {
+                for (x0, x1) in wb.occurrences_in(open.id, start..end).iter().filter_map(part) {
+                    frame.quads.push(fill(Bounds::from_corners(point(x0, top), point(x1, top + line_height)), Hsla { a: 0.22, ..hex(theme.muted) }).corner_radii(px(2.)));
                 }
             }
             let lo = matches.partition_point(|m| m.end < start);
@@ -480,7 +515,7 @@ impl Element for EditorElement {
             frame.map.push(fill(Bounds::new(area.origin, size(px(1.), area.size.height)), hex(theme.border)));
             MapLayout { bounds: area, first: from }
         });
-        frame.layout = Some(EditorLayout { bounds, text_left, fold_left, line_height, char_width, scroll_top: shown.scroll_top, scroll_left_px, map, lines: laid, fold_marks });
+        frame.layout = Some(EditorLayout { bounds, text_left, fold_left, line_height, char_width, scroll_top: shown.scroll_top, scroll_left_px, map, lines: laid, fold_marks, gap });
         frame
     }
 
