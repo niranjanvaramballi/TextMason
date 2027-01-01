@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import * as M from '../core/extManifest.mjs';
 import { createHost } from '../main/extHost.mjs';
 
+const TMP = fs.realpathSync.native(os.tmpdir()); // Windows can give its short name (RUNNER~1)
 const HOST = fileURLToPath(new URL('../main/extHost.mjs', import.meta.url));
 
 const base = (extra = {}) => ({ name: 'demo', publisher: 'acme', version: '1.2.3', engines: { textmason: '^0.1.0' }, ...extra });
@@ -133,7 +134,7 @@ function hostHarness(exts, { answer = () => null, activateTimeout } = {}) {
 function writeExt(dir, files) { for (const [f, s] of Object.entries(files)) { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); } return dir; }
 
 test('extension host: activation, commands, documents, providers, UI requests, permissions', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-exthost-'));
+  const root = fs.mkdtempSync(path.join(TMP, 'tm-exthost-'));
   const dir = writeExt(path.join(root, 'demo'), { 'main.mjs': `
     export let seen = [];
     export async function activate(api) {
@@ -229,7 +230,7 @@ test('extension host: activation, commands, documents, providers, UI requests, p
 });
 
 test('extension host: failing, hanging and misbehaving extensions are isolated', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-exthost-'));
+  const root = fs.mkdtempSync(path.join(TMP, 'tm-exthost-'));
   const bad = writeExt(path.join(root, 'bad'), { 'main.cjs': 'exports.activate = () => { throw new Error("activate exploded"); };' });
   const good = writeExt(path.join(root, 'good'), { 'main.cjs': `
     exports.activate = (api) => {
@@ -261,7 +262,7 @@ test('extension host: failing, hanging and misbehaving extensions are isolated',
 });
 
 test('extension host: uncaught errors are attributed to the extension whose file threw', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-exthost-'));
+  const root = fs.mkdtempSync(path.join(TMP, 'tm-exthost-'));
   const dir = writeExt(path.join(root, 'thrower'), { 'main.cjs': 'exports.boom = () => { throw new Error("trusted boom"); };' });
   const { host, sent, init } = hostHarness([{ id: 't.ext', dir, main: 'main.cjs', permissions: [], activationEvents: [] }]);
   return init().then(() => {
@@ -287,7 +288,7 @@ function forkHost(exts) {
 }
 
 test('extension host guards: blocked paths for an extension without permissions, allowed paths with them', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-exthost-'));
+  const root = fs.mkdtempSync(path.join(TMP, 'tm-exthost-'));
   const appFile = fileURLToPath(new URL('../core/extManifest.mjs', import.meta.url));
   const probe = `
     const tm = require('textmason'); const { pathToFileURL } = require('url');
@@ -344,7 +345,7 @@ test('extension host guards: blocked paths for an extension without permissions,
 });
 
 test('extension host: edge cases (concurrent activation, empty results, partial ranges, defaults)', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-exthost-'));
+  const root = fs.mkdtempSync(path.join(TMP, 'tm-exthost-'));
   const dir = writeExt(path.join(root, 'edge'), { 'main.mjs': `
     export async function activate(api) {
       await new Promise((r) => setTimeout(r, 30));

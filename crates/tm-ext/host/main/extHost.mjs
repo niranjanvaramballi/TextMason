@@ -295,7 +295,7 @@ export function createHost({ send: post, activateTimeout = ACTIVATE_TIMEOUT_MS }
     if (m.t === 'init') {
       key = m.key ?? null;
       for (const e of m.extensions) {
-        const dir = realpathSync.native(path.resolve(e.dir)); // .native also expands Windows' short names
+        const dir = realpathSync.native(path.resolve(e.dir)); // .native also expands Windows' short names (C:\\PROGRA~1)
         const rec = { commands: [], ...e, dir, root: norm(dir + path.sep), mainPath: path.resolve(dir, e.main), state: 'inactive', error: null, subscriptions: [], module: null, activating: null };
         rec.api = makeApi(rec); exts.set(e.id, rec);
       }
