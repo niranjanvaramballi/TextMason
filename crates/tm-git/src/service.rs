@@ -238,10 +238,11 @@ impl Git {
     }
 
     fn not_started<H: Host>(&self, _host: &H, e: &std::io::Error, cwd: &Path) -> GitError {
+        // first: each system has its own error for a program started in a folder that is not there
+        if !cwd.is_dir() {
+            return GitError::msg(format!("The folder does not exist: {}", cwd.display()));
+        }
         if e.kind() == std::io::ErrorKind::NotFound {
-            if !cwd.is_dir() {
-                return GitError::msg(format!("The folder does not exist: {}", cwd.display()));
-            }
             self.locator.invalidate();
             return self.missing();
         }
@@ -302,6 +303,8 @@ impl Git {
             host.emit("git:progress", json!({ "op": op, "title": t, "state": "start" }));
         }
         let pid = child.id();
+        #[cfg(windows)]
+        let job = child.raw_handle().and_then(tm_core::processes::Job::with);
         if let Some(mut stdin) = child.stdin.take() {
             let input = o.input.clone().unwrap_or_default();
             tokio::spawn(async move {
@@ -317,6 +320,9 @@ impl Git {
             tokio::select! {
                 _ = cancel.notified(), if !cancelled => {
                     cancelled = true;
+                    // hooks run in Git's sh, whose programs taskkill does not find
+                    #[cfg(windows)]
+                    if job.as_ref().is_some_and(|j| j.end()) { continue; }
                     if let Some(p) = pid { kill_tree(p); }
                 }
                 req = async { match prompts.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } }, if prompts_open => {

@@ -114,6 +114,9 @@ pub fn start_with<'a>(cx: &'a mut TestAppContext, name: &str, settings: Value) -
 /// The workbench on a folder that may hold the settings and the session of an earlier start.
 pub fn start_in(cx: &mut TestAppContext, dir: PathBuf) -> App<'_> {
     cx.executor().allow_parking();
+    // as main does: CI starts its steps with Ctrl+C disabled
+    #[cfg(windows)]
+    textmason_native::startup::enable_ctrl_c_for_children();
     let (host, events) = NativeHost::with_user_data(dir.join("ud"));
     // the steps are about what a trusted folder can do; the question itself has its tests in tm-trust
     assert!(tm_trust::for_host(&host).request(&dir, "test", |_, _| true));

@@ -188,26 +188,33 @@ mod tests {
         assert!(compare_folders_with(d.to_str().unwrap(), d.to_str().unwrap(), 2).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn unreadable_files_are_reported_not_fatal() {
-        use std::os::unix::fs::PermissionsExt;
         let (l, r) = (temp_dir("cmp-l"), temp_dir("cmp-r"));
         w(&l, "a.txt", "same");
         w(&r, "a.txt", "same");
-        std::fs::set_permissions(l.join("a.txt"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        #[cfg(unix)]
+        let mode = |p: &Path, mode: u32| std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        #[cfg(unix)]
+        mode(&l.join("a.txt"), 0o000);
+        // Windows: another program has the file to itself
+        #[cfg(windows)]
+        let _held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(l.join("a.txt")).unwrap();
         if File::open(l.join("a.txt")).is_ok() {
             return; // running as root: permissions do not apply
         }
         let res = compare_folders(l.to_str().unwrap(), r.to_str().unwrap()).unwrap();
         assert_eq!(res["entries"][0]["status"], "modified");
         assert_eq!(res["entries"][0]["left"]["hash"], "unreadable-left");
-        std::fs::set_permissions(l.join("a.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
-        let locked = l.join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        assert!(list_tree(&l, 10).unwrap().contains_key("a.txt"));
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // a folder that cannot be listed; Windows has no mode to take away
+        #[cfg(unix)]
+        {
+            let locked = l.join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            mode(&locked, 0o000);
+            assert!(list_tree(&l, 10).unwrap().contains_key("a.txt"));
+            mode(&locked, 0o755);
+        }
     }
 
     #[test]

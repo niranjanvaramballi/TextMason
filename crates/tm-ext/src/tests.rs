@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use tm_core::testing::{temp_dir, MockHost};
+use tm_core::testing::{link_dir, link_file, make_executable, real_path, temp_dir, MockHost};
 
 type Answer = Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
 
@@ -299,7 +299,7 @@ async fn install_rejects_unsafe_or_invalid_packages_and_keeps_nothing_behind() {
     assert!(r.err("ext:inspect", json!([dir.join("missing").to_string_lossy()])).await.contains("not found"));
     fs::write(dir.join("a.txt"), "x").unwrap();
     assert!(r.err("ext:inspect", json!([dir.join("a.txt").to_string_lossy()])).await.contains("folder or a .zip"));
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows has no such special files
     assert!(r.err("ext:inspect", json!(["/dev/null"])).await.contains("folder or a .zip"));
     let big = dir.join("big.zip");
     fs::File::create(&big).unwrap().set_len(101 * 1024 * 1024).unwrap();
@@ -313,13 +313,10 @@ async fn install_rejects_unsafe_or_invalid_packages_and_keeps_nothing_behind() {
     assert!(r.err("ext:inspect", json!([old.to_string_lossy()])).await.contains("requires TextMason ^9.0.0"));
     let nomain = write_ext(&dir.join("nomain"), json!({ "name": "nomain", "main": "gone.js", "activationEvents": ["onStartup"] }), &[]);
     assert!(r.err("ext:inspect", json!([nomain.to_string_lossy()])).await.contains("main file not found: gone.js"));
-    #[cfg(unix)]
-    {
-        let linked = write_ext(&dir.join("linked"), json!({ "name": "linked" }), &[]);
-        std::os::unix::fs::symlink("/etc/hostname", linked.join("link")).unwrap();
-        assert!(r.install(&linked).await.unwrap_err().contains("symbolic links are not allowed"));
-        assert!(!r.root().join("test.linked-1.0.0").exists());
-    }
+    let linked = write_ext(&dir.join("linked"), json!({ "name": "linked" }), &[]);
+    link_dir(&two, &linked.join("link"));
+    assert!(r.install(&linked).await.unwrap_err().contains("symbolic links are not allowed"));
+    assert!(!r.root().join("test.linked-1.0.0").exists());
     // broken installs are listed as invalid and cannot be enabled; duplicates and junk are reported
     write_ext(&r.root().join("test.broken-1.0.0"), json!({ "name": "broken", "engines": { "textmason": "^5.0.0" } }), &[]);
     fs::create_dir_all(r.root().join("junk")).unwrap();
@@ -360,19 +357,15 @@ async fn without_node_metadata_still_works_and_code_needs_a_clear_error() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_old_node_is_refused_with_its_version() {
     let dir = temp_dir("ext-oldnode");
-    let fake = dir.join("node");
-    fs::write(&fake, "#!/bin/sh\necho v20.1.0\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        let r = Rig::new(Some(fake));
-        let code = write_ext(&dir.join("code"), json!({ "name": "code", "main": "m.js", "activationEvents": ["onStartup"] }), &[("m.js", "")]);
-        r.install(&code).await.unwrap();
-        let e = r.err("ext:activate", json!(["onStartup"])).await;
-        assert!(e.contains("Extensions need Node.js 22.15 or newer") && e.contains("v20.1.0"), "{e}");
-        assert_eq!(r.err("ext:activate", json!(["onStartup"])).await, e, "the check is cached");
-    }
+    let fake = dir.join(if cfg!(windows) { "node.cmd" } else { "node" });
+    fs::write(&fake, if cfg!(windows) { "@echo v20.1.0\r\n" } else { "#!/bin/sh\necho v20.1.0\n" }).unwrap();
+    make_executable(&fake);
+    let r = Rig::new(Some(fake));
+    let code = write_ext(&dir.join("code"), json!({ "name": "code", "main": "m.js", "activationEvents": ["onStartup"] }), &[("m.js", "")]);
+    r.install(&code).await.unwrap();
+    let e = r.err("ext:activate", json!(["onStartup"])).await;
+    assert!(e.contains("Extensions need Node.js 22.15 or newer") && e.contains("v20.1.0"), "{e}");
+    assert_eq!(r.err("ext:activate", json!(["onStartup"])).await, e, "the check is cached");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -381,7 +374,7 @@ async fn permissions_are_enforced_for_workspace_and_clipboard_and_workspace_cont
     let r = Rig::new(Some(node));
     let svc = r.svc();
     let src = temp_dir("ext-perm");
-    let ws = fs::canonicalize(temp_dir("ext-ws")).unwrap();
+    let ws = real_path(&temp_dir("ext-ws"));
     fs::write(ws.join("Cargo.toml"), "[package]").unwrap();
     fs::create_dir_all(ws.join("node_modules/x")).unwrap();
     fs::write(ws.join("node_modules/x/skip.zig"), "").unwrap();
@@ -425,17 +418,15 @@ async fn permissions_are_enforced_for_workspace_and_clipboard_and_workspace_cont
     assert_eq!(run(json!(["writer.try", ["forge"]])).await.unwrap(), "sent");
     until("forged message ignored", || r.logs().contains("ignored a message to TextMason that did not come from the extension host itself (claimed extension: nobody.nobody)")).await;
     until("console output logged", || r.logs().contains("printed by an extension")).await;
-    #[cfg(unix)]
-    {
-        let outside = temp_dir("ext-outside");
-        fs::write(outside.join("secret.txt"), "secret").unwrap();
-        std::os::unix::fs::symlink(&outside, ws.join("out")).unwrap();
-        std::os::unix::fs::symlink(outside.join("nothing-yet"), ws.join("dangling")).unwrap();
-        assert!(run(json!(["reader.try", ["read", "out/secret.txt"]])).await.unwrap_err().contains("outside the workspace folder (through a link)"));
-        assert!(run(json!(["writer.try", ["write", "out/new/deeper.txt"]])).await.unwrap_err().contains("through a link"));
+    let outside = temp_dir("ext-outside");
+    fs::write(outside.join("secret.txt"), "secret").unwrap();
+    link_dir(&outside, &ws.join("out"));
+    assert!(run(json!(["reader.try", ["read", "out/secret.txt"]])).await.unwrap_err().contains("outside the workspace folder (through a link)"));
+    assert!(run(json!(["writer.try", ["write", "out/new/deeper.txt"]])).await.unwrap_err().contains("through a link"));
+    if link_file(&outside.join("nothing-yet"), &ws.join("dangling")) {
         assert!(run(json!(["writer.try", ["write", "dangling"]])).await.unwrap_err().contains("cannot resolve"));
-        assert!(!outside.join("new").exists() && !outside.join("nothing-yet").exists());
     }
+    assert!(!outside.join("new").exists() && !outside.join("nothing-yet").exists());
     r.ok("ext:setWorkspace", json!([null])).await;
     assert!(run(json!(["writer.try", ["read", "Cargo.toml"]])).await.unwrap_err().contains("no workspace folder is open"));
     assert_eq!(r.ok("ext:respond", json!([424242, {}])).await, false);
@@ -444,12 +435,12 @@ async fn permissions_are_enforced_for_workspace_and_clipboard_and_workspace_cont
     svc.stop_host().await;
 }
 
-#[cfg(unix)]
 fn sigkill(pid: u32) {
-    std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID"]) } else { ("kill", ["-s", "KILL"]) };
+    assert!(std::process::Command::new(program).args(args).arg(pid).status().unwrap().success());
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_crashing_host_restarts_with_backoff_and_the_crasher_is_quarantined() {
     let (node, _gate) = need_node!();
@@ -478,7 +469,7 @@ async fn a_crashing_host_restarts_with_backoff_and_the_crasher_is_quarantined() 
     sigkill(first);
     until("hostReset", || r.events().iter().any(|e| e["type"] == "hostReset")).await;
     until("restart logged", || r.logs().contains("restarting extension host in 50 ms")).await;
-    assert!(r.logs().contains("[error] extension host exited unexpectedly (code null)"));
+    assert!(r.logs().contains(if cfg!(windows) { "[error] extension host exited unexpectedly (code 1)" } else { "[error] extension host exited unexpectedly (code null)" }));
     until("new host", || svc.host_pid().is_some_and(|p| p != first) && r.state_of("test.steady") == "active").await;
     assert_eq!(r.ok("ext:executeCommand", json!(["steady.ping"])).await, "pong", "other extensions keep working after a host crash");
 

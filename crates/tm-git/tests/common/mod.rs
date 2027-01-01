@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tm_core::testing::MockHost;
+use tm_core::testing::{make_executable, real_path, temp_dir, MockHost};
 use tm_core::Host;
 use tm_git::{Askpass, Git, Transport};
 
@@ -35,7 +35,7 @@ impl Host for TestHost {
 pub fn tmp() -> &'static Path {
     static TMP: OnceLock<PathBuf> = OnceLock::new();
     TMP.get_or_init(|| {
-        let d = std::fs::canonicalize(tm_core::testing::temp_dir("gitint")).unwrap();
+        let d = real_path(&temp_dir("gitint"));
         // no user or system configuration, a fixed identity, Git in English
         for (k, v) in [("GIT_AUTHOR_NAME", "T"), ("GIT_AUTHOR_EMAIL", "t@t"), ("GIT_COMMITTER_NAME", "T"), ("GIT_COMMITTER_EMAIL", "t@t"), ("GIT_CONFIG_NOSYSTEM", "1")] {
             std::env::set_var(k, v);
@@ -62,6 +62,17 @@ pub fn w(repo: &Path, f: &str, text: &str) {
     let p = repo.join(f);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, text).unwrap();
+}
+
+/// A pre-commit hook; Git for Windows runs hooks with its own `sh`.
+pub fn pre_commit(repo: &Path, script: &str) {
+    w(repo, ".git/hooks/pre-commit", &format!("#!/bin/sh\n{script}\n"));
+    make_executable(&repo.join(".git/hooks/pre-commit"));
+}
+
+/// A path for a shell script, where `\` would be an escape.
+pub fn slashed(p: &Path) -> String {
+    s(p).replace('\\', "/")
 }
 
 pub fn r(repo: &Path, f: &str) -> String {
@@ -95,7 +106,7 @@ impl T {
     }
 
     pub fn with(git: Git) -> Self {
-        let dir = tm_core::testing::temp_dir("gitint-host");
+        let dir = temp_dir("gitint-host");
         T { git, host: TestHost { inner: MockHost::new(dir), allowed: Default::default(), asked: Default::default() } }
     }
 
@@ -105,14 +116,14 @@ impl T {
     }
 
     pub fn allow(&self, d: &Path) {
-        let real = s(&std::fs::canonicalize(d).unwrap());
+        let real = s(&real_path(d));
         self.host.allowed.lock().unwrap().insert(real);
         assert!(tm_trust::request(&self.host, d, "test"), "trust was not granted");
     }
 
     pub fn untrust(&self, d: &Path) {
         assert!(tm_trust::revoke(&self.host, d).unwrap());
-        self.host.allowed.lock().unwrap().remove(&s(&std::fs::canonicalize(d).unwrap()));
+        self.host.allowed.lock().unwrap().remove(&s(&real_path(d)));
     }
 
     pub async fn op(&self, name: &str, args: Vec<Value>) -> Result<Value, String> {

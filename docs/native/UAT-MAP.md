@@ -6,7 +6,7 @@ where a comment above each test names its steps. They use the whole workbench th
 palette, with the real services, files, Git repositories and processes; `support/uat.rs` is the driver, and makes the
 fixtures that `scripts/make-fixtures.js` made.
 
-- Covered: 139 steps completely, and one but for its last part (FR-CODE-014, breadcrumbs, which the native app does not have).
+- Covered: all 140 steps.
 - Not applicable: no whole step. The notes say where a detail of a step belongs to the web view.
 
 What the tests look at is the state that a view draws from. GPUI's test platform lays out real frames, so that clicks land
@@ -121,7 +121,7 @@ TEXTMASON_APP=target/release/textmason-native xvfb-run -a cargo test -p textmaso
 | FR-MRG-022 | conflict markers | 1 conflict in the merge view; stripped text | `uat_compare::fr_mrg_022_conflict_markers_open_in_the_merge_view_or_are_removed` |  |
 | FR-GIT-001..008 | status, branches, conflict into merge view, stage | as in the title | `uat_git::fr_git_001_to_008_a_conflict_from_status_to_staged` |  |
 | FR-UTIL-004..007, FR-CODE-013 | JSON↔XML, timestamp, UUID, XML and JSON validation, SQL | each result | `uat_editing::fr_util_conversions_and_validation` |  |
-| FR-CODE-014 | breadcrumbs (part of the step above) | file and class above the editor | **not covered** | The native app has no breadcrumbs above the editor. This is a missing feature, not a missing test. |
+| FR-CODE-014 | breadcrumbs (part of the step above) | file and class above the editor | `uat_editing::fr_code_014_breadcrumbs_name_the_file_and_the_symbols_around_the_caret` | |
 | FR-SRCH-019/020 | replace preview, hidden files | listed, nothing written, hidden file left out | `uat_search::fr_srch_019_020_the_replace_preview_writes_nothing_and_hidden_files_can_be_left_out` |  |
 | FR-TP-002 | macro once on each selected line | lines 2 and 3, one undo step | `uat_editing::fr_tp_002_a_macro_plays_once_on_each_selected_line` |  |
 | FR-TP-003 | macro library: rename and move to group | `renamed` in `Formatting` | `uat_editing::fr_tp_003_a_saved_macro_is_renamed_and_moved_to_a_group` |  |

@@ -173,7 +173,7 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tm_core::testing::temp_dir;
+    use tm_core::testing::{link_dir, link_file, real_path, temp_dir};
 
     #[test]
     fn resolve_folds_dots_without_leaving_the_root_of_the_filesystem() {
@@ -196,27 +196,23 @@ mod tests {
 
     #[test]
     fn contained_path_checks_lexically_and_through_links() {
-        let ws = fs::canonicalize(temp_dir("ext-ws")).unwrap();
+        let ws = real_path(&temp_dir("ext-ws"));
         fs::write(ws.join("a.txt"), "x").unwrap();
         assert_eq!(contained_path(&ws, "a.txt").unwrap(), ws.join("a.txt"));
         assert_eq!(contained_path(&ws, "new/deeper/file.txt").unwrap(), ws.join("new/deeper/file.txt"));
         assert!(contained_path(&ws, "../outside.txt").unwrap_err().contains("is outside the workspace folder"));
         assert!(contained_path(&ws, "").unwrap_err().contains("outside"), "the root itself is refused");
-        #[cfg(unix)]
-        {
-            let out = fs::canonicalize(temp_dir("ext-out")).unwrap();
-            fs::write(out.join("secret.txt"), "s").unwrap();
-            std::os::unix::fs::symlink(&out, ws.join("out")).unwrap();
-            std::os::unix::fs::symlink(out.join("secret.txt"), ws.join("pw")).unwrap();
-            std::os::unix::fs::symlink(out.join("nothing-yet"), ws.join("dangling")).unwrap();
-            assert!(contained_path(&ws, "out/secret.txt").unwrap_err().contains("(through a link)"));
+        let out = real_path(&temp_dir("ext-out"));
+        fs::write(out.join("secret.txt"), "s").unwrap();
+        link_dir(&out, &ws.join("out"));
+        assert!(contained_path(&ws, "out/secret.txt").unwrap_err().contains("(through a link)"));
+        assert!(contained_path(&ws, "out/new/deeper.txt").unwrap_err().contains("through a link"));
+        if link_file(&out.join("secret.txt"), &ws.join("pw")) && link_file(&out.join("nothing-yet"), &ws.join("dangling")) && link_file(&ws.join("a.txt"), &ws.join("inner")) {
             assert!(contained_path(&ws, "pw").unwrap_err().contains("through a link"));
-            assert!(contained_path(&ws, "out/new/deeper.txt").unwrap_err().contains("through a link"));
             assert!(contained_path(&ws, "dangling").unwrap_err().contains("cannot resolve"));
-            std::os::unix::fs::symlink(ws.join("a.txt"), ws.join("inner")).unwrap();
             assert!(contained_path(&ws, "inner").is_ok(), "links that stay inside are fine");
-            assert!(!out.join("nothing-yet").exists() && !out.join("new").exists());
         }
+        assert!(!out.join("nothing-yet").exists() && !out.join("new").exists());
         assert!(contained_path(&ws.join("gone"), "x").is_err(), "a missing workspace root is an error");
     }
 
@@ -233,11 +229,8 @@ mod tests {
         assert!(copy_tree(&src, &temp_dir("ext-cap").join("c"), 3).unwrap_err().contains("extension is larger than"));
         assert_eq!(copy_extension(&src, &temp_dir("ext-c2").join("c")).unwrap(), 5);
         assert!(copy_tree(&src.join("missing"), &temp_dir("ext-m").join("c"), 3).is_err());
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("/etc/hostname", src.join("link")).unwrap();
-            assert!(copy_tree(&src, &temp_dir("ext-l").join("c"), 100).unwrap_err().contains("symbolic links are not allowed"));
-        }
+        link_dir(&temp_dir("ext-far"), &src.join("link"));
+        assert!(copy_tree(&src, &temp_dir("ext-l").join("c"), 100).unwrap_err().contains("symbolic links are not allowed"));
     }
 
     #[test]

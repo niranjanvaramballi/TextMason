@@ -15,6 +15,8 @@ use crate::config::{as_text, Spec};
 pub struct Proc {
     pub pid: u32,
     exited: Arc<AtomicBool>,
+    #[cfg(windows)]
+    job: Option<Arc<tm_core::processes::Job>>,
 }
 
 impl Proc {
@@ -66,7 +68,12 @@ pub fn spawn_process(command: &str, args: &[String], o: &SpawnOpts) -> io::Resul
     let _ = o.new_console;
     let mut child = cmd.spawn()?;
     let exited = Arc::new(AtomicBool::new(false));
-    let proc = Proc { pid: child.id().unwrap_or(0), exited: exited.clone() };
+    let proc = Proc {
+        pid: child.id().unwrap_or(0),
+        exited: exited.clone(),
+        #[cfg(windows)]
+        job: child.raw_handle().and_then(tm_core::processes::Job::with).map(Arc::new),
+    };
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     tokio::spawn(async move {
         let _ = child.wait().await;
@@ -126,30 +133,56 @@ fn signal(pid: u32, group: bool, sig: i32) -> bool {
     unsafe { libc::kill(if group { -p } else { p }, sig) == 0 }
 }
 
-/// Takes down a program and everything it started (its process group, or `taskkill /T` on Windows) and returns at once.
-/// POSIX: SIGTERM, then SIGKILL after a grace period because interactive programs may ignore SIGTERM.
+/// What a running program started outside its own process group, each with its group. debugpy, for one, puts the
+/// debuggee into a group of its own.
+#[cfg(unix)]
+fn outside_group(proc: &Proc) -> Vec<(u32, i32)> {
+    if !proc.is_alive() {
+        return vec![];
+    }
+    let found = tm_core::processes::table().map(|t| tm_core::processes::descendants(proc.pid, &t)).unwrap_or_default();
+    found.into_iter().map(|p| (p, group_of(p))).filter(|(_, g)| *g > 0 && *g as u32 != proc.pid).collect()
+}
+
+#[cfg(unix)]
+fn group_of(pid: u32) -> i32 {
+    // SAFETY: getpgid(2) takes a plain integer.
+    i32::try_from(pid).map_or(-1, |p| unsafe { libc::getpgid(p) })
+}
+
+/// Takes down a program and everything it started and returns at once. Windows: its job, or `taskkill /T` without one.
+/// POSIX: its process group and its descendants in other groups; SIGTERM, then SIGKILL after a grace period because
+/// interactive programs may ignore SIGTERM.
 pub fn kill_tree(proc: &Proc) {
     #[cfg(unix)]
     {
         let pid = proc.pid;
+        let others = outside_group(proc);
         // a group can outlive its leader (a debuggee whose launcher exited), so the group is signalled even after the leader is gone
         if !signal(pid, true, libc::SIGTERM) && proc.is_alive() {
             signal(pid, false, libc::SIGTERM);
+        }
+        for (p, _) in &others {
+            signal(*p, false, libc::SIGTERM);
         }
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1500));
             if signal(pid, true, 0) {
                 signal(pid, true, libc::SIGKILL);
             }
+            for (p, group) in others {
+                // the same group: still the same process, not a new one with its number
+                if group_of(p) == group {
+                    signal(p, false, libc::SIGKILL);
+                }
+            }
         });
     }
     #[cfg(windows)]
-    if proc.is_alive() {
-        let pid = proc.pid;
-        std::thread::spawn(move || {
-            use std::os::windows::process::CommandExt;
-            let _ = std::process::Command::new("taskkill").args(taskkill_args(pid)).creation_flags(0x0800_0000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        });
+    if !proc.job.as_ref().is_some_and(|j| j.end()) && proc.is_alive() {
+        use std::os::windows::process::CommandExt;
+        // not waited for: it also does its work when the app quits right after
+        let _ = std::process::Command::new("taskkill").args(taskkill_args(proc.pid)).creation_flags(0x0800_0000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     }
     #[cfg(not(any(unix, windows)))]
     let _ = proc;
@@ -238,8 +271,9 @@ mod tests {
         let spec = Spec { command: Some("textmason-missing-1".into()), fallbacks: vec!["textmason-missing-2".into()], ..Spec::default() };
         let e = spawn_adapter(&spec, &[]).err().unwrap();
         assert!(e.contains("\"textmason-missing-2\"") && e.contains("program not found"), "{e}");
-        let spec = Spec { fallbacks: vec!["sh".into()], ..spec };
-        let mut ok = spawn_adapter(&spec, &strings(&["-c", "exit 0"])).ok().unwrap();
+        let (shell, run) = if cfg!(windows) { ("cmd", "/c") } else { ("sh", "-c") };
+        let spec = Spec { fallbacks: vec![shell.into()], ..spec };
+        let mut ok = spawn_adapter(&spec, &strings(&[run, "exit 0"])).ok().unwrap();
         assert!(ok.stdin.is_some() && ok.stdout.is_some() && ok.stderr.is_some());
         for _ in 0..100 {
             if !ok.proc.is_alive() {
@@ -266,37 +300,5 @@ mod tests {
         });
         assert!(connect_tcp("127.0.0.1", port, Duration::from_secs(3), || true).await.is_ok());
         listener.abort();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn kill_tree_reaches_grandchildren_in_the_process_group() {
-        let dir = std::env::temp_dir().join(format!("tm-dap-kill-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let pidfile = dir.join("grandchild.pid");
-        let script = format!("sleep 60 & echo $! > '{}'; wait", pidfile.display());
-        let s = spawn_process("sh", &strings(&["-c", &script]), &SpawnOpts::default()).unwrap();
-        let mut grandchild = 0u32;
-        for _ in 0..100 {
-            if let Ok(t) = std::fs::read_to_string(&pidfile) {
-                if let Ok(p) = t.trim().parse() {
-                    grandchild = p;
-                    break;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(grandchild > 0);
-        kill_tree(&s.proc);
-        for _ in 0..100 {
-            if !s.proc.is_alive() && !std::path::Path::new(&format!("/proc/{grandchild}")).exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(!s.proc.is_alive());
-        let stat = std::fs::read_to_string(format!("/proc/{grandchild}/stat")).unwrap_or_default();
-        assert!(stat.is_empty() || stat.contains(") Z"), "grandchild still running: {stat}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

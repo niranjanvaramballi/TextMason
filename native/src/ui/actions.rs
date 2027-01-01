@@ -430,6 +430,8 @@ commands! {
     ToggleGuides, "View: Indent Guides", [], |w, _win, cx| w.toggle_view_setting("editor.guides.indentation", json!(true), json!(false), cx);
     ToggleLineNumbers, "View: Line Numbers", [], |w, _win, cx| w.toggle_view_setting("editor.lineNumbers", json!("on"), json!("off"), cx);
     ToggleMinimap, "View: Minimap / Document Map", [], |w, _win, cx| w.toggle_view_setting("editor.minimap", json!(true), json!(false), cx);
+    ToggleBreadcrumbs, "View: Toggle Breadcrumbs", [], |w, _win, cx| w.toggle_view_setting("breadcrumbs.enabled", json!(false), json!(true), cx);
+    RevealActiveFile, "File: Reveal Active File in Explorer", [], |w, _win, cx| w.reveal_active_file(cx);
     SetRulers, "View: Column Rulers…", [], |w, _win, cx| w.set_rulers(cx);
     ZoomIn, "View: Zoom In", ["secondary-=", "secondary-shift-=", "secondary-+"], |w, _win, cx| w.zoom(Some(1), cx);
     ZoomOut, "View: Zoom Out", ["secondary--"], |w, _win, cx| w.zoom(Some(-1), cx);

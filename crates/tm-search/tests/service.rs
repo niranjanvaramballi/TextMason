@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tm_core::testing::{temp_dir, MockHost};
+use tm_core::testing::{link_dir, link_file, temp_dir, MockHost};
 use tm_core::{Host, Res};
 
 #[derive(Clone)]
@@ -218,7 +218,8 @@ async fn java_index_cache_resolve_update_and_remove() {
     let again = call(&h, "java.index", json!([root])).await.unwrap().as_u64().unwrap();
     assert_eq!(events_until(&h, "java:event", again, "done").await.last().unwrap()["files"], 3, "second build reuses the cache");
 
-    let a = root.join("src/A.java");
+    // as the UI writes them, with the separators of the system
+    let a = root.join("src").join("A.java");
     let src = std::fs::read_to_string(&a).unwrap();
     let q = |word: &str, qualifier: Value, offset: usize| json!([{ "file": a, "src": src, "word": word, "qualifier": qualifier, "offset": offset }]);
     let r = call(&h, "java.resolve", q("go", json!("b"), src.find("go()").unwrap())).await.unwrap();
@@ -229,7 +230,7 @@ async fn java_index_cache_resolve_update_and_remove() {
     assert_eq!(r["results"][0]["name"], "go");
     assert_eq!(r["results"][0]["owner"], "B");
 
-    let b = root.join("src/q/B.java");
+    let b = root.join("src").join("q").join("B.java");
     let u = call(&h, "java.update", json!([b, "package q;\npublic class B {\n\n  public void go() {}\n}\n"])).await.unwrap();
     assert_eq!(u["type"], "done");
     assert_eq!(call(&h, "java.resolve", q("go", json!("b"), 0)).await.unwrap()["results"][0]["line"], 4, "unsaved buffer is reflected");
@@ -303,8 +304,8 @@ async fn folder_and_binary_comparison() {
     w(&r, "sub/onlyR.txt", "r");
     w(&l, "node_modules/skipped.txt", "x");
     w(&l, ".git/config", "x");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(l.join("same.txt"), l.join("link.txt")).unwrap();
+    let _ = link_file(&l.join("same.txt"), &l.join("link.txt"));
+    link_dir(&l.join("sub"), &l.join("linked"));
     let h = host();
     let res = call(&h, "fs:compareFolders", json!([l, r])).await.unwrap();
     let entries: Vec<String> = res["entries"].as_array().unwrap().iter().map(|e| format!("{}:{}", e["rel"].as_str().unwrap(), e["status"].as_str().unwrap())).collect();

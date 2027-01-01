@@ -665,7 +665,7 @@ impl Workbench {
                 (_, true) => edge.border_t_1(),
                 (_, false) => edge.border_l_1(),
             };
-            edge.child(self.tab_strip(g, t, cx)).child(self.editor_area(g, t, cx))
+            edge.child(self.tab_strip(g, t, cx)).children(self.crumbs_bar(g, t, cx)).child(self.editor_area(g, t, cx))
         });
         div().flex_1().min_h_0().flex().map(|d| if stacked { d.flex_col() } else { d }).children(sides.collect::<Vec<_>>())
     }
@@ -950,6 +950,7 @@ impl Render for Workbench {
         // ---- Peek Definition closes when its text goes away or changes (ui::peek)
         self.peek_sync();
         self.occurrences_sync(cx);
+        self.crumbs_sync(cx);
         // ---- Settings, AI, Remote and Extensions (ui::features)
         self.features_sync(window, cx);
         // ---- compare, merge, Git tools, previews and the results panel (ui::panes)
@@ -978,7 +979,10 @@ impl Render for Workbench {
             None => match self.pane_body(&t) {
                 Some(pane) => pane.into_any_element(),
                 None if split => self.editor_groups(&t, cx).into_any_element(),
-                None => self.editor_area(self.state.groups.focused, &t, cx).into_any_element(),
+                None => {
+                    let g = self.state.groups.focused;
+                    div().flex_1().min_h_0().flex().flex_col().children(self.crumbs_bar(g, &t, cx)).child(self.editor_area(g, &t, cx)).into_any_element()
+                }
             },
         };
         // ---- the Markdown preview stands beside the text (ui::preview_pane)

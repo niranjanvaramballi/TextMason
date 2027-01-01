@@ -4,6 +4,7 @@ use common::*;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -45,15 +46,15 @@ async fn helper(env: &HashMap<String, String>, prompt: &str) -> (i32, String) {
     .unwrap()
 }
 
-async fn round_trip(transport: Transport) {
+async fn round_trip(transport: Transport, folder: &Path) -> Endpoint {
     let launch = vec![env!("CARGO_BIN_EXE_tm-git-helper").to_string()];
-    let ask = Arc::new(Askpass::with(launch, Duration::from_millis(400), tm_core::platform(), transport, tmp().to_path_buf()));
+    let ask = Arc::new(Askpass::with(launch, Duration::from_millis(400), tm_core::platform(), transport, folder.to_path_buf()));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let answer = answerer(|p| Some(Some(if p.prompt.starts_with("Username") { "alice" } else { "s3cret" }.to_string())));
     let mut pass = ask.env(EnvOptions::default()).await.unwrap();
     drive(&ask, &mut pass, &answer, &seen);
     let env = pass.env.clone();
-    assert!(std::path::Path::new(&env["GIT_ASKPASS"]).exists());
+    assert!(Path::new(&env["GIT_ASKPASS"]).exists());
     assert_eq!(env["SSH_ASKPASS"], env["GIT_ASKPASS"]);
     assert_eq!(env["SSH_ASKPASS_REQUIRE"], "force");
     assert_eq!(env["TEXTMASON_ASKPASS_TOKEN"].len(), 48);
@@ -118,13 +119,13 @@ async fn round_trip(transport: Transport) {
     let msgs = tmp().join("m.json");
     let p2 = ask.env(EnvOptions { rebase_todo: Some("pick abc\n"), messages_file: Some(&msgs), git_dir: Some(tmp()) }).await.unwrap();
     assert_eq!(ask.endpoint().await.unwrap(), ep);
-    assert!(p2.env["GIT_SEQUENCE_EDITOR"].ends_with("tm-git-helper\" --textmason-seq-editor"));
+    assert!(p2.env["GIT_SEQUENCE_EDITOR"].ends_with(&format!("tm-git-helper{}\" --textmason-seq-editor", std::env::consts::EXE_SUFFIX)));
     assert!(p2.env["GIT_EDITOR"].ends_with("--textmason-msg-editor"));
     assert_eq!(p2.env["TEXTMASON_GIT_DIR"], s(tmp()));
     let todo = p2.env["TEXTMASON_REBASE_TODO"].clone();
     assert_eq!(std::fs::read_to_string(&todo).unwrap(), "pick abc\n");
     drop(p2);
-    assert!(!std::path::Path::new(&todo).exists());
+    assert!(!Path::new(&todo).exists());
 
     // a prompt left open is cancelled by dispose
     let mut p3 = ask.env(EnvOptions::default()).await.unwrap();
@@ -139,32 +140,44 @@ async fn round_trip(transport: Transport) {
     ask.dispose().await;
     // the server starts again when needed
     let again = ask.env(EnvOptions::default()).await.unwrap();
-    assert!(std::path::Path::new(&again.env["GIT_ASKPASS"]).exists());
+    assert!(Path::new(&again.env["GIT_ASKPASS"]).exists());
     ask.dispose().await;
+    ep
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn helper_round_trip_over_the_default_socket() {
-    round_trip(Transport::Auto).await;
+    // in the folder the app uses
+    let used = round_trip(Transport::Auto, &std::env::temp_dir()).await;
+    assert_eq!(matches!(used, Endpoint::Unix(_)), cfg!(unix), "{used:?}");
+}
+
+/// A socket's path may have 104 bytes on macOS and 108 on Linux.
+#[tokio::test(flavor = "multi_thread")]
+async fn helper_round_trip_from_a_temp_folder_with_a_long_path() {
+    let folder = tmp().join("a-long-name".repeat(9));
+    std::fs::create_dir(&folder).unwrap();
+    let used = round_trip(Transport::Auto, &folder).await;
+    assert!(matches!(used, Endpoint::Tcp(_)), "{used:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn helper_round_trip_over_loopback_tcp_as_used_on_windows() {
-    round_trip(Transport::Tcp).await;
+    round_trip(Transport::Tcp, tmp()).await;
     assert!(matches!(Endpoint::parse("tcp:127.0.0.1:9"), Endpoint::Tcp(_)));
     assert_eq!(Endpoint::parse("/tmp/x.sock").to_env(), "/tmp/x.sock");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_is_rebuilt_when_its_temp_folder_is_cleaned_up() {
-    let launch = vec![env!("CARGO_BIN_EXE_tm-git-helper").to_string()];
-    let ask = Askpass::with(launch, Duration::from_millis(400), tm_core::platform(), Transport::Auto, tmp().to_path_buf());
+    // started as in development, with an argument: then every system has its own askpass script in that folder
+    let launch = vec![env!("CARGO_BIN_EXE_tm-git-helper").to_string(), "--flag".to_string()];
+    let ask = Askpass::with(launch, Duration::from_millis(400), tm_core::platform(), Transport::Auto, std::env::temp_dir());
     let first = ask.env(EnvOptions::default()).await.unwrap().env["GIT_ASKPASS"].clone();
-    let dir = std::path::Path::new(&first).parent().unwrap().to_path_buf();
-    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(Path::new(&first).parent().unwrap()).unwrap();
     let second = ask.env(EnvOptions::default()).await.unwrap().env["GIT_ASKPASS"].clone();
     assert_ne!(first, second);
-    assert!(std::path::Path::new(&second).exists());
+    assert!(Path::new(&second).exists());
     ask.dispose().await;
 }
 
@@ -191,6 +204,7 @@ async fn channels_for_info_locate_cancel_and_reply() {
 }
 
 fn info_path() -> String {
-    let out = Command::new("sh").args(["-c", "command -v git"]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
+    let mut find = if cfg!(windows) { Command::new("where") } else { Command::new("which") };
+    let out = find.arg("git").output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().next().unwrap().to_string()
 }

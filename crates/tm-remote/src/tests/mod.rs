@@ -1,5 +1,5 @@
 //! Channel-level tests against real servers started in-process (see `servers`), plus container shells through a
-//! stand-in `docker` script (Unix) and the real engine when one is running.
+//! stand-in `docker` script and the real engine when one is running.
 mod channels;
 mod containers;
 mod ftp;

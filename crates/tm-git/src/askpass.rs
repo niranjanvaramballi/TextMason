@@ -36,7 +36,7 @@ pub fn is_secret_prompt(text: &str) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    /// Unix socket on Unix, loopback TCP elsewhere.
+    /// Unix socket on Unix (loopback TCP when its path would be too long), loopback TCP elsewhere.
     Auto,
     Tcp,
 }
@@ -204,13 +204,19 @@ impl Askpass {
         #[cfg(unix)]
         if self.transport == Transport::Auto {
             let path = dir.join("askpass.sock");
-            let listener = tokio::net::UnixListener::bind(&path)?;
-            let task = tokio::spawn(async move {
-                while let Ok((sock, _)) = listener.accept().await {
-                    tokio::spawn(serve(sock, state.clone(), timeout));
+            match tokio::net::UnixListener::bind(&path) {
+                Ok(listener) => {
+                    let task = tokio::spawn(async move {
+                        while let Ok((sock, _)) = listener.accept().await {
+                            tokio::spawn(serve(sock, state.clone(), timeout));
+                        }
+                    });
+                    return Ok((Endpoint::Unix(path.to_string_lossy().into_owned()), task));
                 }
-            });
-            return Ok((Endpoint::Unix(path.to_string_lossy().into_owned()), task));
+                // the temp folder's path is too long for a socket (104 bytes on macOS, 108 on Linux): loopback TCP
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {}
+                Err(e) => return Err(e),
+            }
         }
         let _ = dir;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;

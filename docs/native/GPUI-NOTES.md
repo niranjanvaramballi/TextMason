@@ -120,6 +120,8 @@ This container has 2 cores, no GPU and Rust 1.97. The answer is yes, with one lo
     straight-line async code; `quick_pick`, `results_view`, `notices` and `context_menu` are what such commands show.
   - `ext_host.rs`: the extension host's requests, and what extensions add (`ext_points.rs` reads the manifests' part,
     `monarch.rs` runs their grammars). `preview_pane.rs` draws `markdown.rs` blocks beside the editor.
+  - `breadcrumbs.rs`: the bar above the text with the file's folders and the symbols around the caret (the patterns of
+    `outline.rs`, looked for again at most every half second). A click leads to the explorer or the list of symbols.
   - `peek.rs`: where a name is defined (language server, else the Java index), and the Peek Definition panel. The editor
     leaves room for it between two rows (`EditorLayout::gap`); use `row_top` and `row_at` to go between rows and pixels.
   - `java_view.rs`: the Java index of the open folder (`java.*` channels of `tm-search`). `occurrences.rs` marks the other

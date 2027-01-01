@@ -63,6 +63,7 @@ pub const SETTINGS: &[Setting] = settings! {
         true "editor.renderWhitespace" "Show whitespace" "" Control::Choice(&[("none", "None"), ("selection", "In selection"), ("boundary", "Boundary"), ("trailing", "Trailing"), ("all", "All")]);
         true "editor.minimap" "Document map (minimap)" "" Control::Toggle;
         true "editor.guides.indentation" "Indent guides" "" Control::Toggle;
+        true "breadcrumbs.enabled" "Breadcrumbs" "The path of the file and the symbols around the caret above the text." Control::Toggle;
         true "editor.rulers" "Column rulers" "Columns separated by commas, such as 80, 120." Control::Columns;
         true "editor.showEol" "Show end of line" "" Control::Toggle;
         false "editor.stickyScroll" "Sticky scroll" "" Control::Toggle;

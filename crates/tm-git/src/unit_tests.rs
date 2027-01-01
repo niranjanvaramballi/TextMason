@@ -282,11 +282,10 @@ async fn git_version_reports_the_version_and_failures() {
     assert!(git_version("git").await.unwrap().starts_with("git version "));
     let missing = std::env::temp_dir().join(format!("no-such-git-{}", std::process::id()));
     assert!(git_version(&missing.to_string_lossy()).await.unwrap_err().starts_with("Cannot run"));
-    #[cfg(unix)]
-    {
-        assert!(git_version("echo").await.unwrap_err().contains("Cannot run echo"));
-        assert!(git_version("false").await.unwrap_err().contains("exit code"));
-    }
+    // a program that is not Git: it prints something else, or fails
+    let (prints, fails) = if cfg!(windows) { ("cmd", "ping") } else { ("echo", "false") };
+    assert!(git_version(prints).await.unwrap_err().contains(&format!("Cannot run {prints}")));
+    assert!(git_version(fails).await.unwrap_err().contains("exit code"));
 }
 
 #[test]
@@ -492,6 +491,7 @@ fn text_decoding_follows_bom_utf16_heuristic_utf8_then_windows_1252() {
 
 #[test]
 fn rel_resolves_inside_the_repository_only() {
+    use tm_core::testing::link_dir;
     let tmp = tm_core::testing::temp_dir("git-rel");
     let root = tmp.join("repo");
     std::fs::create_dir_all(root.join("dir")).unwrap();
@@ -502,12 +502,9 @@ fn rel_resolves_inside_the_repository_only() {
     for bad in ["../x", ".", "", "/etc/passwd", "dir/../../x"] {
         assert!(rel(&r, bad).is_err(), "{bad}");
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&root, tmp.join("link")).unwrap();
-        assert_eq!(rel(&r, &tmp.join("link/dir/a.txt").to_string_lossy()).unwrap(), "dir/a.txt");
-        std::os::unix::fs::symlink(&tmp, root.join("escape")).unwrap();
-        assert!(rel(&r, "escape/x").is_err()); // a symlinked folder that leaves the repository
-        assert_eq!(rel(&r, "escape").unwrap(), "escape"); // the link itself is a file name inside it
-    }
+    link_dir(&root, &tmp.join("link"));
+    assert_eq!(rel(&r, &tmp.join("link/dir/a.txt").to_string_lossy()).unwrap(), "dir/a.txt");
+    link_dir(&tmp, &root.join("escape"));
+    assert!(rel(&r, "escape/x").is_err()); // a linked folder that leaves the repository
+    assert_eq!(rel(&r, "escape").unwrap(), "escape"); // the link itself is a file name inside it
 }

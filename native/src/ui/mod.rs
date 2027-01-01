@@ -33,6 +33,7 @@ pub mod context_menu;
 pub mod editor_overlay;
 pub mod ext_host;
 pub mod notices;
+pub mod breadcrumbs;
 pub mod occurrences;
 pub mod flow;
 pub mod git_view;

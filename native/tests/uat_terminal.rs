@@ -77,7 +77,9 @@ fn terminal_runs_a_command_and_shows_its_output(cx: &mut TestAppContext) {
 fn terminal_keys_stay_in_the_shell(cx: &mut TestAppContext) {
     let mut a = start(cx, "uat-term-keys");
     terminal(&mut a, None);
-    run(&mut a, if WIN { "$x = Read-Host; echo \"got:$x\"" } else { "read x; echo got:$x" });
+    // it asks first: PowerShell keeps what is typed before that for its next command line
+    run(&mut a, if WIN { "$x = Read-Host \"ask-$(3+3)\"; echo \"got:$x\"" } else { "echo ask-$((3+3)); read x; echo got:$x" });
+    seen(&mut a, "ask-6");
     run(&mut a, "hello");
     seen(&mut a, "got:hello");
     // the shell says that it is about to wait, so that Ctrl+C arrives while it does

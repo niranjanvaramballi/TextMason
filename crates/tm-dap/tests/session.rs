@@ -1,7 +1,9 @@
 //! Debug sessions against the scripted adapter in src/bin/fake_dap_adapter.rs (stdio and TCP).
 use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tm_core::testing::process_alive;
 use tm_dap::{Env, Options, Service, StartOpts};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-dap-adapter");
@@ -100,38 +102,28 @@ fn id(info: &Value) -> u64 {
     info["id"].as_u64().unwrap()
 }
 
-/// True once the process is gone (or only a zombie waiting to be reaped by init).
-fn gone(pid: u64) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z"))
-}
-
-async fn until_gone(pid: u64) {
+async fn until_gone(pid: u32) {
     let t0 = Instant::now();
-    while !gone(pid) {
-        assert!(t0.elapsed() < Duration::from_secs(5), "process {pid} is still running");
+    while process_alive(pid) {
+        assert!(t0.elapsed() < Duration::from_secs(10), "process {pid} is still running");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-fn children_of(pid: u64) -> Vec<u64> {
-    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| {
-        let mut it = l.split_whitespace().map(|x| x.parse::<u64>().ok());
-        let (p, pp) = (it.next()??, it.next()??);
-        (pp == pid).then_some(p)
-    }).collect()
+/// The running adapters that were started with `--pids=<dir>`.
+fn adapter_pids(dir: &Path) -> Vec<u32> {
+    std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().parse().unwrap()).filter(|p| process_alive(*p)).collect()
 }
 
-/// Adapters started by one test: tests run in parallel, so each marks its adapters with a `--tag=` argument.
-fn adapter_pids(tag: &str) -> Vec<u64> {
-    children_of(std::process::id() as u64).into_iter().filter(|p| std::fs::read_to_string(format!("/proc/{p}/cmdline")).is_ok_and(|c| c.contains(tag)) && !gone(*p)).collect()
+fn pids_flag(dir: &Path) -> String {
+    format!("--pids={}", dir.display())
 }
 
 #[tokio::test]
 async fn stdio_breakpoints_stack_variables_evaluate_step_continue_to_exit() {
     let h = harness(3000, 5000);
     let dir = tmp();
-    let prog = dir.join("prog.txt").display().to_string();
+    let prog = format!("{}/prog.txt", dir.display()); // as ${workspaceFolder}/prog.txt reads
     let mut o = StartOpts::new(fake(json!({"program": "${workspaceFolder}/prog.txt"}), &[]), &dir.display().to_string(), &prog);
     o.breakpoints = Some(vec![(prog.clone(), vec![json!({"line": 3, "condition": "x > 0", "hitCondition": ""}), json!({"line": 9})])]);
     o.function_breakpoints = Some(vec![json!({"name": "main"})]);
@@ -179,8 +171,10 @@ async fn stdio_breakpoints_stack_variables_evaluate_step_continue_to_exit() {
 
 #[tokio::test]
 async fn errors_disallowed_requests_timeouts_missing_programs_failed_launch_missing_initialized() {
+    let pids = tmp();
+    let tag = pids_flag(&pids);
     let h = harness(300, 600);
-    let info = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &["--tag=errors"]))).await.unwrap();
+    let info = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &[&tag]))).await.unwrap();
     let sid = id(&info);
     assert!(h.req(sid, "launch", json!({})).await.unwrap_err().contains("not allowed"));
     assert!(h.req(sid, "disconnect", json!({})).await.unwrap_err().contains("not allowed"));
@@ -193,13 +187,15 @@ async fn errors_disallowed_requests_timeouts_missing_programs_failed_launch_miss
     assert!(h.svc.start(opts(json!({"name": "x"}))).await.unwrap_err().contains("needs a \"type\""));
     let e = h.svc.start(opts(fake(json!({"adapter": {"command": "textmason-no-such-adapter", "args": []}}), &[]))).await.unwrap_err();
     assert!(e.contains("Cannot start debug adapter \"textmason-no-such-adapter\": program not found"), "{e}");
-    assert_eq!(h.svc.start(opts(fake(json!({"failLaunch": true}), &["--tag=errors"]))).await.unwrap_err(), "Launch failed (launch)");
-    assert!(h.svc.start(opts(fake(json!({"noInitialized": true}), &["--tag=errors"]))).await.unwrap_err().contains("initialize timed out after 600 ms"));
+    assert_eq!(h.svc.start(opts(fake(json!({"failLaunch": true}), &[&tag]))).await.unwrap_err(), "Launch failed (launch)");
+    assert!(h.svc.start(opts(fake(json!({"noInitialized": true}), &[&tag]))).await.unwrap_err().contains("initialize timed out after 600 ms"));
     assert!(h.svc.start(opts(json!({"name": "c", "type": "cobol", "request": "launch"}))).await.unwrap_err().contains("Unknown debug type"));
     assert!(h.svc.list().as_array().unwrap().is_empty());
     // every failed start was cleaned up: no adapter left running
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(adapter_pids("--tag=errors"), Vec::<u64>::new());
+    assert!(std::fs::read_dir(&pids).unwrap().count() >= 2);
+    for pid in adapter_pids(&pids) {
+        until_gone(pid).await;
+    }
 }
 
 #[tokio::test]
@@ -230,16 +226,19 @@ async fn run_in_terminal_runs_the_debuggee_with_its_environment_and_setters_reac
 
 #[tokio::test]
 async fn tcp_server_mode_child_session_restart_without_support_and_stop_kills_the_tree() {
+    let pids = tmp();
     let h = harness(3000, 5000);
-    let info = h.svc.start(opts(fake(json!({"startChild": true, "stopOnEntry": true, "adapter": {"command": FAKE, "args": ["--server", "${port}", "--tag=tcp"], "port": 0}}), &[]))).await.unwrap();
+    let info = h.svc.start(opts(fake(json!({"startChild": true, "stopOnEntry": true, "adapter": {"command": FAKE, "args": ["--server", "${port}", pids_flag(&pids)], "port": 0}}), &[]))).await.unwrap();
     let sid = id(&info);
-    let child = h.until(|m| m["kind"] == "session" && m["info"]["parent"] == sid && m["info"]["state"] == "running").await;
+    // the child stops on entry; its "stopped" may come before its launch response, and then it never shows "running"
+    let up = |m: &Value, parent: u64| m["kind"] == "session" && m["info"]["parent"] == parent && (m["info"]["state"] == "running" || m["info"]["state"] == "stopped");
+    let child = h.until(|m| up(m, sid)).await;
     let child_id = child["session"].as_u64().unwrap();
     h.until_output("startDebugging: {}").await;
     h.until_output("listening").await;
     h.until(|m| is_event(m, "stopped", Some(sid))).await;
     assert_eq!(h.svc.list().as_array().unwrap().len(), 2);
-    let adapter = adapter_pids("--tag=tcp");
+    let adapter = adapter_pids(&pids);
     assert_eq!(adapter.len(), 1);
     // no restart support: the top-level session is stopped and started again
     let again = h.svc.restart(child_id).await.unwrap();
@@ -247,7 +246,7 @@ async fn tcp_server_mode_child_session_restart_without_support_and_stop_kills_th
     h.until(|m| ended(m, Some(sid))).await;
     h.until(|m| ended(m, Some(child_id))).await;
     until_gone(adapter[0]).await;
-    h.until(|m| m["kind"] == "session" && m["info"]["parent"] == id(&again) && m["info"]["state"] == "running").await;
+    h.until(|m| up(m, id(&again))).await;
     h.svc.dispose();
     assert!(h.svc.list().as_array().unwrap().is_empty());
 }
@@ -265,16 +264,17 @@ async fn restart_request_when_supported_connect_only_attach_and_connection_failu
     let mut server = tokio::process::Command::new(FAKE).args(["--server", &port.to_string()]).stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
     let mut line = String::new();
     tokio::io::AsyncBufReadExt::read_line(&mut tokio::io::BufReader::new(server.stdout.take().unwrap()), &mut line).await.unwrap();
-    let s2 = h.svc.start(opts(json!({"name": "tcp", "type": "x", "request": "attach", "debugServer": port}))).await.unwrap();
+    let s2 = h.svc.start(opts(json!({"name": "tcp", "type": "x", "request": "attach", "debugServer": port, "stopOnEntry": true}))).await.unwrap();
     assert_eq!(s2["request"], "attach");
     assert!(h.svc.stop(id(&s2)).await);
     server.kill().await.unwrap();
     let e = h.svc.start(opts(json!({"name": "dead", "type": "x", "request": "attach", "debugServer": port}))).await.unwrap_err();
     assert!(e.contains("Cannot connect"), "{e}");
-    // an adapter server that exits at once is not waited for until the timeout
+    // an adapter server that exits at once is not waited for until the timeout (Windows needs 2 s to refuse a connection)
+    let h = harness(20_000, 20_000);
     let t0 = Instant::now();
-    let e = h.svc.start(opts(fake(json!({"adapter": {"command": "sh", "args": ["-c", "exit 3"], "port": 0}}), &[]))).await.unwrap_err();
-    assert!(e.contains("Cannot connect") && t0.elapsed() < Duration::from_millis(2500), "{e}");
+    let e = h.svc.start(opts(fake(json!({"adapter": {"command": FAKE, "args": ["--exit=3"], "port": 0}}), &[]))).await.unwrap_err();
+    assert!(e.contains("Cannot connect") && t0.elapsed() < Duration::from_secs(10), "{e}");
 }
 
 #[tokio::test]
@@ -318,8 +318,7 @@ async fn framing_survives_split_writes_reports_junk_and_batches_big_output() {
 #[tokio::test]
 async fn chatty_adapter_output_is_batched_by_time_and_size() {
     let h = harness(3000, 5000);
-    let script = "for i in $(seq 1 3000); do printf '%050d\\n' $i >&2; done";
-    let info = h.svc.start(opts(fake(json!({"stopOnEntry": true, "adapter": {"command": "sh", "args": ["-c", format!("{script}; exec {FAKE}")]}}), &[]))).await.unwrap();
+    let info = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &["--chatty"]))).await.unwrap();
     h.until(|m| is_event(m, "stopped", None)).await;
     let sizes: Vec<usize> = h.log().iter().filter(|m| is_event(m, "output", None) && m["body"]["category"] == "stderr").map(|m| m["body"]["output"].as_str().unwrap().len()).collect();
     assert_eq!(sizes.iter().sum::<usize>(), 3000 * 51);
@@ -330,11 +329,12 @@ async fn chatty_adapter_output_is_batched_by_time_and_size() {
 
 #[tokio::test]
 async fn dispose_kills_every_adapter_at_once() {
+    let dir = tmp();
     let h = harness(3000, 5000);
-    let a = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &["--tag=dispose"]))).await.unwrap();
-    let b = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &["--tag=dispose"]))).await.unwrap();
+    let a = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &[&pids_flag(&dir)]))).await.unwrap();
+    let b = h.svc.start(opts(fake(json!({"stopOnEntry": true}), &[&pids_flag(&dir)]))).await.unwrap();
     assert_ne!(id(&a), id(&b));
-    let pids = adapter_pids("--tag=dispose");
+    let pids = adapter_pids(&dir);
     assert_eq!(pids.len(), 2);
     h.svc.dispose();
     assert!(h.svc.list().as_array().unwrap().is_empty());
@@ -367,4 +367,39 @@ async fn launch_json_session_through_the_channels_after_trust() {
     let r = h.svc.call("debug:restart", std::slice::from_ref(&sid)).await.unwrap().unwrap();
     assert_ne!(r["id"], sid);
     assert_eq!(h.svc.call("debug:stop", &[r["id"].clone()]).await.unwrap().unwrap(), json!(true));
+}
+
+/// Starts the fake adapter with a program of its own and returns it with that program's process id.
+async fn tree(flags: &[&str]) -> (tm_dap::proc::Proc, u32) {
+    let file = tmp().join("child.pid");
+    let mut args = vec![format!("--tree={}", file.display())];
+    args.extend(flags.iter().map(|f| f.to_string()));
+    let s = tm_dap::proc::spawn_process(FAKE, &args, &Default::default()).unwrap();
+    let t0 = Instant::now();
+    while !file.exists() {
+        assert!(t0.elapsed() < Duration::from_secs(10), "the child was not started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    (s.proc, std::fs::read_to_string(file).unwrap().parse().unwrap())
+}
+
+#[tokio::test]
+async fn stopping_ends_what_the_program_started() {
+    // --own-group: as debugpy starts the debuggee on macOS and Linux
+    for flags in [&[][..], &["--own-group"]] {
+        let (proc, child) = tree(flags).await;
+        assert!(proc.is_alive() && process_alive(child));
+        tm_dap::proc::kill_tree(&proc);
+        until_gone(proc.pid).await;
+        until_gone(child).await;
+    }
+}
+
+#[tokio::test]
+async fn stopping_ends_what_is_left_of_a_program_that_has_ended_itself() {
+    let (proc, child) = tree(&["--leave"]).await;
+    until_gone(proc.pid).await;
+    assert!(process_alive(child));
+    tm_dap::proc::kill_tree(&proc);
+    until_gone(child).await;
 }

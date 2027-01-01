@@ -94,8 +94,19 @@ fn show(a: &mut App, shown: Shown, fx: &std::path::Path) {
         }
         cx.notify();
     });
+    // the list of an earlier command may open only now (a service needed its time): the focus must not be taken from it,
+    // or Escape would no longer reach it
+    a.cx.run_until_parked();
+    if in_front(a) {
+        settle(a);
+    }
     a.cx.update(|window, cx| window.focus(&a.wb.focus_handle(cx), cx));
     a.cx.run_until_parked();
+}
+
+/// A dialog or list of the app that Escape closes.
+fn in_front(a: &mut App) -> bool {
+    a.read(|w, cx| w.features.dialog.read(cx).is_open() || w.tools.pick.read(cx).is_open() || w.state.palette.open || w.state.quick_open.open || w.state.prompt.is_some())
 }
 
 /// Answer whatever the command asks with "no", as often as it asks.
@@ -112,7 +123,7 @@ fn settle(a: &mut App) {
         } else if a.cx.did_prompt_for_new_path() {
             a.cx.simulate_new_path_selection(|_| None);
             true
-        } else if a.read(|w, cx| w.features.dialog.read(cx).is_open() || w.tools.pick.read(cx).is_open() || w.state.palette.open || w.state.quick_open.open || w.state.prompt.is_some()) {
+        } else if in_front(a) {
             a.cx.simulate_keystrokes("escape");
             true
         } else {

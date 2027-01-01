@@ -22,11 +22,7 @@ async fn trust_gating_write_operations_staging_and_blame_need_trust_reads_do_not
     sh(&repo, &["add", "."]);
     sh(&repo, &["commit", "-qm", "init"]);
     let marker = tmp().join("HOOK_RAN");
-    w(&repo, ".git/hooks/pre-commit", &format!("#!/bin/sh\ntouch \"{}\"\n", marker.display()));
-    #[cfg(unix)]
-    std::os::unix::fs::PermissionsExt::set_mode(&mut fs::metadata(repo.join(".git/hooks/pre-commit")).unwrap().permissions(), 0o755);
-    #[cfg(unix)]
-    fs::set_permissions(repo.join(".git/hooks/pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    pre_commit(&repo, &format!("touch \"{}\"", slashed(&marker)));
     w(&repo, "a.txt", "b\n");
     let r = p(&repo);
     assert!(t.err("commit", vec![r.clone(), json!({ "message": "x", "all": true })]).await.contains("[untrusted]"));
@@ -43,7 +39,6 @@ async fn trust_gating_write_operations_staging_and_blame_need_trust_reads_do_not
     assert!(other.err("commit", vec![r, json!({ "message": "x", "all": true })]).await.contains("[untrusted]"));
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn untrusted_repository_filters_textconv_fsmonitor_and_submodules_never_run_on_reads() {
     let t = T::new();
@@ -54,7 +49,7 @@ async fn untrusted_repository_filters_textconv_fsmonitor_and_submodules_never_ru
     sh(&repo, &["add", "."]);
     sh(&repo, &["commit", "-qm", "init"]);
     for (k, n) in [("filter.ev.clean", "CLEAN"), ("filter.ev.smudge", "SMUDGE"), ("filter.ev.process", "PROC"), ("diff.ev.textconv", "TEXTCONV"), ("diff.ev.command", "DIFFCMD"), ("core.fsmonitor", "FSMON")] {
-        sh(&repo, &["config", k, &format!("touch \"{}\"; false", mark(n).display())]);
+        sh(&repo, &["config", k, &format!("touch \"{}\"; false", slashed(&mark(n)))]);
     }
     w(&repo, ".git/info/attributes", "* filter=ev\n");
     w(&repo, "f.txt", "b\n");
@@ -309,7 +304,6 @@ async fn rebase_conflict_then_abort_conflict_then_continue_skip() {
     assert_eq!(sh(&repo, &["log", "-1", "--format=%s"]).trim(), "main change");
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn interactive_rebase_via_the_helper_programs_reorder_squash_reword_fixup_drop() {
     let t = T::new();
@@ -359,7 +353,7 @@ async fn interactive_rebase_via_the_helper_programs_reorder_squash_reword_fixup_
     let bare = tmp().join("irebase-remote.git");
     sh(tmp(), &["clone", "-q", "--bare", &s(&repo), &s(&bare)]);
     let c = t.ok("clone", vec![json!(s(&bare)), p(&tmp().join("clones"))]).await;
-    assert_eq!(c, json!(s(&tmp().join("clones/irebase-remote"))));
+    assert_eq!(c, json!(s(&tmp().join("clones").join("irebase-remote"))));
     let c = tmp().join("clones/irebase-remote");
     t.allow(&c);
     t.ok("tagCreate", vec![p(&c), json!("v9"), json!("HEAD"), json!("nine")]).await;
@@ -456,7 +450,7 @@ async fn stash_cherry_pick_revert_reset_modes_clean_discard() {
     let mut prev: Vec<String> = t.ok("cleanPreview", vec![r.clone()]).await.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
     prev.sort();
     assert_eq!(prev, ["junk.txt", "junkdir/", "keep.txt"]);
-    #[cfg(unix)]
+    #[cfg(unix)] // Windows allows neither character in a name
     {
         w(&repo, "we\"ird\tname.txt", "w");
         assert!(t.ok("cleanPreview", vec![r.clone()]).await.as_array().unwrap().contains(&json!("we\"ird\tname.txt"))); // quoted by git, unquoted here
@@ -560,34 +554,32 @@ async fn init_raw_command_runner_op_dispatch_tty_guard() {
     assert_eq!(t.ok("cancel", vec![json!(12345)]).await, json!(false));
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn long_operations_can_be_cancelled_spawn_failure_and_messages() {
     let t = T::new();
     let repo = new_repo("cancel");
     t.allow(&repo);
     let r = p(&repo);
-    w(&repo, ".git/hooks/pre-commit", "#!/bin/sh\nsleep 5\n");
-    fs::set_permissions(repo.join(".git/hooks/pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let sleeping = tmp().join("hook-sleeps");
+    pre_commit(&repo, &format!("touch \"{}\"\nsleep 20", slashed(&sleeping)));
     w(&repo, "s.txt", "s");
     let started = std::time::Instant::now();
     let slow = t.op("commit", vec![r.clone(), json!({ "message": "slow", "all": true })]);
     let cancel = async {
-        // the progress event carries the operation id
-        for _ in 0..200 {
-            if let Some(e) = t.events("git:progress").iter().find(|e| e["state"] == "start") {
-                let id = e["op"].clone();
-                tokio::time::sleep(Duration::from_millis(50)).await;
+        for _ in 0..500 {
+            if sleeping.exists() {
+                // the progress event carries the operation id; the commit is the last operation that started
+                let id = t.events("git:progress").iter().filter(|e| e["state"] == "start").last().unwrap()["op"].clone();
                 return t.ok("cancel", vec![id]).await;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("no progress event");
+        panic!("the hook did not run");
     };
     let (res, cancelled) = tokio::join!(slow, cancel);
     assert_eq!(res.unwrap_err(), "Cancelled");
     assert_eq!(cancelled, json!(true));
-    assert!(started.elapsed() < Duration::from_secs(4), "the hook was killed");
+    assert!(started.elapsed() < Duration::from_secs(18), "the hook was killed");
     assert!(t.events("git:progress").iter().any(|e| e["state"] == "end"));
 
     let gone = tmp().join("git-does-not-exist-tm");
@@ -610,28 +602,22 @@ async fn askpass_prompts_during_a_git_operation_are_emitted_by_that_operation() 
     let r = p(&repo);
     w(&repo, "a.txt", "a");
     // a pre-commit hook asks for a password the way ssh or a credential helper would
-    #[cfg(unix)]
-    {
-        w(&repo, ".git/hooks/pre-commit", "#!/bin/sh\npw=$(\"$GIT_ASKPASS\" \"Password for 'https://h': \")\nprintf '%s' \"$pw\" > \"$(git rev-parse --git-dir)/got-pw\"\n");
-        fs::set_permissions(repo.join(".git/hooks/pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let op = t.op("commit", vec![r.clone(), json!({ "message": "m", "all": true })]);
-        let answer = async {
-            for _ in 0..300 {
-                if let Some(e) = t.events("git:askpass").first() {
-                    assert_eq!(e["secret"], true);
-                    assert!(e["prompt"].as_str().unwrap().starts_with("Password for"));
-                    let reply = tm_git::handle_with(&t.git, &t.host, "git:askpassReply", &[e["id"].clone(), json!("s3cret")]).await.unwrap().unwrap();
-                    return reply == json!(true);
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+    pre_commit(&repo, "pw=$(\"$GIT_ASKPASS\" \"Password for 'https://h': \")\nprintf '%s' \"$pw\" > \"$(git rev-parse --git-dir)/got-pw\"");
+    let op = t.op("commit", vec![r.clone(), json!({ "message": "m", "all": true })]);
+    let answer = async {
+        for _ in 0..300 {
+            if let Some(e) = t.events("git:askpass").first() {
+                assert_eq!(e["secret"], true);
+                assert!(e["prompt"].as_str().unwrap().starts_with("Password for"));
+                let reply = tm_git::handle_with(&t.git, &t.host, "git:askpassReply", &[e["id"].clone(), json!("s3cret")]).await.unwrap().unwrap();
+                return reply == json!(true);
             }
-            panic!("no askpass event");
-        };
-        let (res, replied) = tokio::join!(op, answer);
-        assert_eq!(res.unwrap()["ok"], true);
-        assert!(replied);
-        assert_eq!(fs::read_to_string(repo.join(".git/got-pw")).unwrap(), "s3cret");
-    }
-    #[cfg(not(unix))]
-    let _ = r;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no askpass event");
+    };
+    let (res, replied) = tokio::join!(op, answer);
+    assert_eq!(res.unwrap()["ok"], true);
+    assert!(replied);
+    assert_eq!(fs::read_to_string(repo.join(".git/got-pw")).unwrap(), "s3cret");
 }

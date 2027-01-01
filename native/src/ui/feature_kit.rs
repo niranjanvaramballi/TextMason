@@ -135,12 +135,13 @@ impl Rig {
         self.wb.read_with(cx, f)
     }
 
-    /// Click the element with this debug selector.
+    /// Click the element with this debug selector, once it is there: a view that is filled from two answers of the
+    /// services may not be complete when the first of them is in.
     #[track_caller]
     pub fn click(&self, cx: &mut VisualTestContext, selector: &str) {
         let selector: &'static str = Box::leak(selector.to_string().into_boxed_str());
-        cx.run_until_parked();
-        let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen"));
+        wait_for(cx, &format!("{selector} on screen"), |cx| cx.debug_bounds(selector).is_some());
+        let bounds = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(bounds.center(), Modifiers::default());
         cx.run_until_parked();
     }

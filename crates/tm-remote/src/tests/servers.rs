@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tm_core::testing::temp_dir;
 
-pub const PASSWORD: &str = "pw";
+/// With characters that Base64 does not have: a test looks for it in the file of host keys, where "pw" can turn up by chance.
+pub const PASSWORD: &str = "pass-word!";
 
 #[derive(Clone, Copy, Default)]
 pub struct SshOpts {
@@ -159,6 +160,50 @@ struct Fs {
     next: u64,
 }
 
+/// Windows files have no POSIX mode, so there the server remembers the modes itself; a real SSH server is a Unix machine whatever TextMason runs on.
+#[cfg(not(unix))]
+static MODES: Mutex<std::collections::BTreeMap<PathBuf, u32>> = Mutex::new(std::collections::BTreeMap::new());
+
+pub fn set_mode(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+    #[cfg(not(unix))]
+    MODES.lock().unwrap().insert(path.into(), mode);
+    Ok(())
+}
+
+/// The permission bits; files nobody gave a mode have the one most servers start with.
+pub fn mode(path: &std::path::Path) -> u32 {
+    #[cfg(unix)]
+    return std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o7777;
+    #[cfg(not(unix))]
+    MODES.lock().unwrap().get(path).copied().unwrap_or(0o644)
+}
+
+fn move_file(from: PathBuf, to: PathBuf) -> std::io::Result<()> {
+    std::fs::rename(&from, &to)?;
+    #[cfg(not(unix))]
+    {
+        let mut modes = MODES.lock().unwrap();
+        modes.remove(&to);
+        if let Some(m) = modes.remove(&from) {
+            modes.insert(to, m);
+        }
+    }
+    Ok(())
+}
+
+fn attributes(path: &std::path::Path, m: &std::fs::Metadata) -> FileAttributes {
+    #[allow(unused_mut)]
+    let mut a = FileAttributes::from(m);
+    #[cfg(not(unix))]
+    if m.is_file() {
+        a.permissions = a.permissions.map(|p| p & !0o7777 | mode(path));
+    }
+    let _ = path;
+    a
+}
+
 fn code(e: std::io::Error) -> StatusCode {
     match e.kind() {
         std::io::ErrorKind::NotFound => StatusCode::NoSuchFile,
@@ -249,7 +294,7 @@ impl russh_sftp::server::Handler for Fs {
         let mut files = vec![];
         for e in std::fs::read_dir(self.real(&path)).map_err(code)?.flatten() {
             if let Ok(m) = e.path().symlink_metadata() {
-                files.push(File::new(e.file_name().to_string_lossy().into_owned(), FileAttributes::from(&m)));
+                files.push(File::new(e.file_name().to_string_lossy().into_owned(), attributes(&e.path(), &m)));
             }
         }
         files.push(File::new(".", FileAttributes::dummy()));
@@ -265,22 +310,18 @@ impl russh_sftp::server::Handler for Fs {
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         let m = std::fs::metadata(self.real(&path)).map_err(code)?;
-        Ok(Attrs { id, attrs: FileAttributes::from(&m) })
+        Ok(Attrs { id, attrs: attributes(&self.real(&path), &m) })
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         let m = std::fs::symlink_metadata(self.real(&path)).map_err(code)?;
-        Ok(Attrs { id, attrs: FileAttributes::from(&m) })
+        Ok(Attrs { id, attrs: attributes(&self.real(&path), &m) })
     }
 
     async fn setstat(&mut self, id: u32, path: String, attrs: FileAttributes) -> Result<Status, Self::Error> {
-        #[cfg(unix)]
         if let Some(p) = attrs.permissions {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(self.real(&path), std::fs::Permissions::from_mode(p)).map_err(code)?;
+            set_mode(&self.real(&path), p).map_err(code)?;
         }
-        #[cfg(not(unix))]
-        let _ = (&path, attrs);
         Ok(ok_status(id))
     }
 
@@ -304,7 +345,7 @@ impl russh_sftp::server::Handler for Fs {
         if self.real(&to).symlink_metadata().is_ok() {
             return Err(StatusCode::Failure);
         }
-        std::fs::rename(self.real(&from), self.real(&to)).map_err(code)?;
+        move_file(self.real(&from), self.real(&to)).map_err(code)?;
         Ok(ok_status(id))
     }
 
@@ -314,7 +355,7 @@ impl russh_sftp::server::Handler for Fs {
         }
         let mut at = 0;
         let (from, to) = (ssh_string(&data, &mut at).ok_or(StatusCode::BadMessage)?, ssh_string(&data, &mut at).ok_or(StatusCode::BadMessage)?);
-        std::fs::rename(self.real(&from), self.real(&to)).map_err(code)?;
+        move_file(self.real(&from), self.real(&to)).map_err(code)?;
         Ok(Packet::Status(ok_status(id)))
     }
 }

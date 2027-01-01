@@ -230,6 +230,19 @@ fn fr_util_conversions_and_validation(cx: &mut TestAppContext) {
     assert_eq!(a.caret(), (1, 8));
 }
 
+/// FR-CODE-014
+#[gpui::test]
+fn fr_code_014_breadcrumbs_name_the_file_and_the_symbols_around_the_caret(cx: &mut TestAppContext) {
+    let mut a = start(cx, "uat-crumbs");
+    let root = uat::fixture(&a.dir.clone());
+    a.open_folder(&root);
+    a.open_text(&uat::at(&root, uat::SERVICE));
+    a.click_word("Order o = new", 3);
+    a.until("file, class and method", |a| a.read(|w, _| w.crumbs_text()).is_some_and(|t| t.ends_with("order›OrderService.java›OrderService›place")));
+    a.click("crumb-OrderService.java");
+    a.wait("the file in the explorer", |w, _| w.state.explorer.selected_row().is_some_and(|r| r.entry.name == "OrderService.java"));
+}
+
 /// FR-TP-002
 #[gpui::test]
 fn fr_tp_002_a_macro_plays_once_on_each_selected_line(cx: &mut TestAppContext) {

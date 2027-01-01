@@ -10,14 +10,14 @@ fn mk(p: &Path) -> PathBuf {
 #[test]
 fn request_asks_once_persists_covers_subfolders_and_revoke_removes() {
     let tmp = temp_dir("trust-a");
-    let repo = mk(&tmp.join("repo/sub")).parent().unwrap().to_path_buf();
+    let repo = mk(&tmp.join("Repo/sub")).parent().unwrap().to_path_buf();
     let file = tmp.join("trust.json");
     let t = Trust::new(file.clone());
     let asked = Cell::new(0);
     let answer = Cell::new(false);
     let dialog = |folder: &str, reason: &str| {
         asked.set(asked.get() + 1);
-        assert!(folder.ends_with("repo"));
+        assert_eq!(Path::new(folder), tm_core::testing::real_path(&repo), "the name as it is on disk");
         assert_eq!(reason, "run x");
         answer.get()
     };
@@ -42,18 +42,19 @@ fn files_symlinks_missing_and_empty_paths_are_refused_or_resolved() {
     let repo = mk(&tmp.join("gone"));
     let t = Trust::new(tmp.join("t2.json"));
     assert!(t.request(&repo, "", |_, _| true));
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&repo, tmp.join("alias")).unwrap();
-        assert!(t.is_trusted(&tmp.join("alias")));
-    }
+    // trust reaches a folder through a link, and a folder trusted through a link is the folder itself
+    tm_core::testing::link_dir(&repo, &tmp.join("alias"));
+    assert!(t.is_trusted(&tmp.join("alias")));
+    let other = mk(&tmp.join("other/sub")).parent().unwrap().to_path_buf();
+    tm_core::testing::link_dir(&other, &tmp.join("way"));
+    assert!(t.request(&tmp.join("way"), "", |name, _| Path::new(name) == tm_core::testing::real_path(&other)));
+    assert!(t.is_trusted(&other) && t.is_trusted(&tmp.join("way/sub")));
     fs::write(tmp.join("f"), "x").unwrap();
     assert!(!t.request(&tmp.join("f"), "", |_, _| panic!("must not ask for a file")));
     assert!(!t.request(&tmp.join("missing"), "", |_, _| panic!("must not ask for a missing folder")));
     assert!(!t.is_trusted(Path::new("")));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_deleted_and_recreated_folder_is_not_trusted_unless_the_os_reuses_its_identity() {
     let tmp = temp_dir("trust-c");

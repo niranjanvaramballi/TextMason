@@ -4,9 +4,15 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tm_core::testing::{link_dir, make_executable, real_path, temp_dir};
 use tm_lsp::{dispatch, path_to_uri, Change, Manager, OpenArgs, Options, ServerConfig, TrustGate, CANCELLED};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-lsp");
+
+/// `rel` below `dir`, with this system's separators.
+fn at(dir: &Path, rel: &str) -> String {
+    format!("{}{}{}", dir.display(), std::path::MAIN_SEPARATOR, rel.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Answer {
@@ -62,7 +68,7 @@ struct T {
 }
 
 fn workspace() -> PathBuf {
-    let d = std::fs::canonicalize(tm_core::testing::temp_dir("lsp-it")).unwrap();
+    let d = real_path(&temp_dir("lsp-it"));
     std::fs::create_dir_all(d.join("proj/src")).unwrap();
     std::fs::write(d.join("proj/root.marker"), "").unwrap();
     d
@@ -81,6 +87,8 @@ fn setup_with(extra_env: &[(&str, &str)], settings: Value, tweak: impl FnOnce(&m
     let mut opts = Options::new(Arc::new(move |v| ev.lock().unwrap().push(v)), Arc::new(move || st.lock().unwrap().clone()), trust.clone());
     opts.backoff = Duration::from_millis(20);
     for (k, v) in extra_env {
+        // Windows: the same variable may be there as "Path"
+        opts.env.retain(|name, _| !(cfg!(windows) && name.eq_ignore_ascii_case(k)));
         opts.env.insert(k.to_string(), v.to_string());
     }
     tweak(&mut opts);
@@ -93,7 +101,7 @@ fn setup() -> T {
 
 impl T {
     fn p(&self, rel: &str) -> String {
-        self.dir.join(rel).to_string_lossy().into_owned()
+        at(&self.dir, rel)
     }
     fn a(&self) -> String {
         self.p("proj/src/a.txt")
@@ -210,7 +218,8 @@ async fn lifecycle_sync_requests_and_close() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_requests_progress_errors_cancel_and_framing() {
     let t = setup_with(&[], fake_settings(), |o| {
-        o.timeout = Duration::from_millis(300);
+        // the UI's time runs out well before the request's, also on a slow machine
+        o.timeout = Duration::from_millis(3000);
         o.renderer_timeout = Duration::from_millis(200);
     });
     let a = t.a();
@@ -261,7 +270,7 @@ async fn server_requests_progress_errors_cancel_and_framing() {
 
     let e = t.exec(&a, "fail", json!([])).await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), (Some(-32001), "command failed"));
-    assert_eq!(t.exec(&a, "hang", json!([])).await.unwrap_err().message, "workspace/executeCommand timed out after 300 ms");
+    assert_eq!(t.exec(&a, "hang", json!([])).await.unwrap_err().message, "workspace/executeCommand timed out after 3000 ms");
 
     // cancellation by the UI's token
     let mgr = t.mgr.clone();
@@ -278,7 +287,7 @@ async fn server_requests_progress_errors_cancel_and_framing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn crash_restart_with_backoff_then_manual_restart_and_stop() {
-    let marker = std::fs::canonicalize(tm_core::testing::temp_dir("lsp-crash")).unwrap().join("crash.flag");
+    let marker = real_path(&temp_dir("lsp-crash")).join("crash.flag");
     let mut s = fake_settings();
     s["lsp.log"] = json!("error");
     let t = setup_with(&[("FAKE_LSP_CRASH_FILE", marker.to_str().unwrap()), ("FAKE_LSP_SYNC", "1")], s, |_| {});
@@ -350,13 +359,11 @@ async fn shutdown_stop_while_starting_configure_and_unstartable_commands() {
     assert!(t.mgr.list().is_empty());
     assert_eq!(t.open(&a, "", 1).await, Value::Null);
 
-    // a file that cannot be executed: error, retries, gives up
-    let bogus = t.p("proj/not-a-program");
-    std::fs::write(&bogus, "").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bogus, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    // a file that cannot be executed: error, retries, gives up. Its interpreter is missing (an empty file would not do:
+    // macOS runs it as an empty shell script); on Windows it is not in the format of a program
+    let bogus = t.p(if cfg!(windows) { "proj/not-a-program.exe" } else { "proj/not-a-program" });
+    std::fs::write(&bogus, "#!/no/such/interpreter\n").unwrap();
+    make_executable(Path::new(&bogus));
     let t2 = setup_with(&[], json!({ "lsp.servers": { "broken": { "command": bogus, "languages": ["plaintext"] } } }), |_| {});
     t2.open(&t2.a(), "", 1).await;
     t2.until_ms("gave up", 10000, |e| is_state(e, "error") && e["detail"] == "stopped after 3 restarts").await;
@@ -468,9 +475,9 @@ async fn apply_edit_outside_the_workspace_is_refused() {
     let a = t.a();
     t.open(&a, "x", 1).await;
     let edit = |uri: String| json!({ "changes": { uri: [{ "range": range(0, 0, 0, 0), "newText": "x" }] } });
-    let outside_dir = std::fs::canonicalize(tm_core::testing::temp_dir("lsp-out")).unwrap();
+    let outside_dir = real_path(&temp_dir("lsp-out"));
     std::fs::write(outside_dir.join("rc"), "").unwrap();
-    std::os::unix::fs::symlink(&outside_dir, t.dir.join("proj/link")).unwrap();
+    link_dir(&outside_dir, Path::new(&t.p("proj/link")));
     for target in [outside_dir.join("rc").to_string_lossy().into_owned(), t.p("proj/link/rc"), t.p("proj/../x.txt")] {
         let r = t.exec(&a, "applyEdit", json!([edit(path_to_uri(&target))])).await.unwrap();
         assert_eq!(r, json!({ "applied": false, "failureReason": "Edits outside the workspace are not allowed" }), "{target}");
@@ -492,14 +499,14 @@ async fn apply_edit_outside_the_workspace_is_refused() {
     t.mgr.dispose().await;
 }
 
+const SCRIPT: &str = if cfg!(windows) { "ls.cmd" } else { "ls.sh" };
+
 fn local_server(t: &T) -> String {
-    let bin = t.dir.join("proj/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let script = bin.join("ls.sh");
-    std::fs::write(&script, format!("#!/bin/sh\nexec \"{FAKE}\"\n")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    script.to_string_lossy().into_owned()
+    std::fs::create_dir_all(t.p("proj/bin")).unwrap();
+    let script = t.p(&format!("proj/bin/{SCRIPT}"));
+    std::fs::write(&script, if cfg!(windows) { format!("@\"{FAKE}\"\r\n") } else { format!("#!/bin/sh\nexec \"{FAKE}\"\n") }).unwrap();
+    make_executable(Path::new(&script));
+    script
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -507,7 +514,7 @@ async fn a_server_inside_the_workspace_needs_trust() {
     for relative in [false, true] {
         let t = setup_with(&[], json!({}), |_| {});
         let script = local_server(&t);
-        let command = if relative { "./bin/ls.sh".to_string() } else { script };
+        let command = if relative { format!("./bin/{SCRIPT}") } else { script };
         *t.settings.lock().unwrap() = json!({ "lsp.servers": { "local": { "command": command, "languages": ["plaintext"], "rootPatterns": ["root.marker"] } } });
         t.trust.set(Answer::No);
         assert_eq!(t.open(&t.a(), "", 1).await, Value::Null);
@@ -515,7 +522,7 @@ async fn a_server_inside_the_workspace_needs_trust() {
         let asked = t.trust.asked.lock().unwrap().clone();
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0].0, PathBuf::from(t.proj()));
-        assert!(asked[0].1.starts_with("Start language server ls.sh from this folder ("), "{}", asked[0].1);
+        assert!(asked[0].1.starts_with(&format!("Start language server {SCRIPT} from this folder (")), "{}", asked[0].1);
         assert!(t.all().iter().any(|e| e["type"] == "message" && e["text"].as_str().is_some_and(|s| s.contains("not trusted"))));
         assert!(t.mgr.list().is_empty());
         t.trust.set(Answer::Yes);
@@ -537,10 +544,10 @@ async fn a_server_inside_the_workspace_needs_trust() {
 async fn typescript_gets_an_explicit_tsserver_and_workspace_typescript_only_when_trusted() {
     let t = setup();
     let g = t.dir.join("global");
-    let tsls = g.join("bin/typescript-language-server").to_string_lossy().into_owned();
-    let gjs = g.join("lib/node_modules/typescript/lib/tsserver.js");
+    let tsls = at(&g, "bin/typescript-language-server");
+    let gjs = PathBuf::from(at(&g, "lib/node_modules/typescript/lib/tsserver.js"));
     let root = t.dir.join("tsws");
-    let ljs = root.join("node_modules/typescript/lib/tsserver.js");
+    let ljs = PathBuf::from(at(&root, "node_modules/typescript/lib/tsserver.js"));
     std::fs::create_dir_all(&root).unwrap();
     let root_s = root.to_string_lossy().into_owned();
     let c = ServerConfig { id: "typescript".into(), command: "typescript-language-server".into(), args: vec![], languages: vec![], root_patterns: vec![], initialization_options: None, settings: None, resolved: Some(tsls), relative: false };

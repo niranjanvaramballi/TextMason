@@ -260,9 +260,14 @@ impl Inner {
     }
 
     fn set_state(&self, s: &Session, state: &'static str) {
+        self.set_state_from(s, None, state);
+    }
+
+    /// Changes the state, with `from` only when that is the state it is in.
+    fn set_state_from(&self, s: &Session, from: Option<&str>, state: &'static str) {
         {
             let mut cur = lock(&s.state);
-            if *cur == state || *cur == "ended" {
+            if *cur == state || *cur == "ended" || from.is_some_and(|f| f != *cur) {
                 return;
             }
             *cur = state;
@@ -512,9 +517,8 @@ impl Inner {
             Some(r) => r.map(|_| ())?,
             None => launched.await.map_err(|e| e.to_string())?.map(|_| ())?,
         }
-        if s.state() == "starting" {
-            self.set_state(s, "running");
-        }
+        // in one step: the adapter's "stopped" may arrive at the same time and must not be replaced by "running"
+        self.set_state_from(s, Some("starting"), "running");
         Ok(())
     }
 

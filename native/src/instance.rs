@@ -381,6 +381,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    // only a socket leaves a file to delete; on Windows the pipe goes away with its program
     #[cfg(unix)]
     #[test]
     fn a_settings_folder_cannot_name_other_files_for_deletion() {

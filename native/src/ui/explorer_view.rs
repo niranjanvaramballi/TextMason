@@ -30,6 +30,8 @@ pub struct ExplorerUi {
     pub menu: Option<ExplorerMenu>,
     /// Modification time of each folder on screen when it was last listed.
     seen: HashMap<String, f64>,
+    /// Bring the selected row into view once its folders are listed.
+    reveal: bool,
 }
 
 impl State {
@@ -126,8 +128,39 @@ impl Workbench {
                     cx.notify();
                 });
             }
+            let _ = this.update(cx, |this, _| {
+                if std::mem::take(&mut this.explorer_ui.reveal) {
+                    this.scroll_to_selected();
+                }
+            });
         })
         .detach();
+    }
+
+    /// Select a file or folder of the open folder in the explorer, with everything above it unfolded.
+    pub(super) fn reveal_in_explorer(&mut self, path: String, is_dir: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.state.explorer.root.clone().filter(|r| is_inside(&path, r)) else {
+            return self.report(format!("{} is not in the open folder.", name_of(&path)), true, cx);
+        };
+        let mut dirs: Vec<String> = std::iter::successors(Some(path.as_str()), |p| parent_of(p)).take_while(|p| is_inside(p, &root) && *p != root).map(String::from).collect();
+        if !is_dir {
+            dirs.remove(0);
+        }
+        dirs.iter().for_each(|d| self.state.explorer.expand(d));
+        dirs.push(root);
+        dirs.reverse();
+        self.state.explorer.selected = Some(path);
+        self.explorer_ui.reveal = true;
+        self.show_side_view(SideView::Explorer, cx);
+        self.refresh_dirs(dirs, cx);
+    }
+
+    pub fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
+        match self.state.doc().map(|d| d.doc.path.clone()) {
+            Some(Some(p)) => self.reveal_in_explorer(p.to_string_lossy().into_owned(), false, cx),
+            Some(None) => self.report("This document has no file yet.", true, cx),
+            None => {}
+        }
     }
 
     /// Watch the folders on screen, and look at everything again when the window gets the focus back.
@@ -401,7 +434,13 @@ impl Workbench {
 
     /// Keep the selected row in view after a key press.
     pub(super) fn reveal_explorer_selection(&self) {
-        if let (Focus::Explorer, Some(sel)) = (self.state.focus, self.state.explorer.selected.as_deref()) {
+        if self.state.focus == Focus::Explorer {
+            self.scroll_to_selected();
+        }
+    }
+
+    fn scroll_to_selected(&self) {
+        if let Some(sel) = self.state.explorer.selected.as_deref() {
             if let Some(i) = self.state.explorer.rows().iter().position(|r| r.entry.path == sel) {
                 self.explorer_scroll.scroll_to_item(i, ScrollStrategy::Nearest);
             }

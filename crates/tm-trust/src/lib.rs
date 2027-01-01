@@ -103,8 +103,13 @@ fn raw_identity(_real: &Path, _meta: &fs::Metadata) -> Option<(u64, u64, u64)> {
     None
 }
 
-/// Real path and identity of a folder, or None when it does not exist or is not a folder.
+/// Identity of a folder, or None when it does not exist or is not a folder.
 pub fn identify(dir: &Path) -> Option<Identity> {
+    identify_with_name(dir).map(|(_, id)| id)
+}
+
+/// The folder's real path as it is written on disk, and its identity (whose path may be lower-cased).
+fn identify_with_name(dir: &Path) -> Option<(String, Identity)> {
     if dir.as_os_str().is_empty() {
         return None;
     }
@@ -115,7 +120,8 @@ pub fn identify(dir: &Path) -> Option<Identity> {
     }
     let (dev, ino, born) = raw_identity(&real, &meta)?;
     let real_s = strip_verbatim(&real.to_string_lossy());
-    Some(make_identity(&real_s, !cfg!(target_os = "linux"), dev, ino, born))
+    let id = make_identity(&real_s, !cfg!(target_os = "linux"), dev, ino, born);
+    Some((real_s, id))
 }
 
 /// One trust list stored in one file.
@@ -202,12 +208,12 @@ impl Trust {
 
     /// Ask once per folder. `dialog(folder, reason)` shows the confirmation and says whether the user trusted it.
     pub fn request(&self, dir: &Path, reason: &str, dialog: impl FnOnce(&str, &str) -> bool) -> bool {
-        let Some(id) = identify(dir) else { return false };
+        let Some((name, id)) = identify_with_name(dir) else { return false };
         if self.is_trusted_id(&id) {
             return true;
         }
         let reason: String = reason.chars().take(400).collect();
-        if !dialog(&id.path, &reason) {
+        if !dialog(&name, &reason) {
             return false;
         }
         let mut list = self.load();

@@ -20,7 +20,7 @@ fn env(tag: &str) -> Env {
 
 impl Env {
     fn p(&self, name: &str) -> String {
-        self.dir.join(name).to_string_lossy().into_owned()
+        self.dir.join(name.replace('/', std::path::MAIN_SEPARATOR_STR)).to_string_lossy().into_owned()
     }
     async fn call(&self, ch: &str, args: &[Value]) -> Res {
         tm_files::handle(&self.host, ch, args).await.expect("channel is routed")
@@ -49,7 +49,7 @@ async fn read_detects_encoding_eol_mixed_eol_and_readonly() {
     assert_eq!(e.ok("fs:read", &[json!(e.p("mixed.txt"))]).await["mixedEol"], true);
     std::fs::write(e.p("empty.txt"), "").unwrap();
     let r = e.ok("fs:read", &[json!(e.p("empty.txt")), json!({})]).await;
-    assert_eq!((r["text"].clone(), r["eol"].clone()), (json!(""), json!("LF")));
+    assert_eq!((r["text"].clone(), r["eol"].clone()), (json!(""), json!(if cfg!(windows) { "CRLF" } else { "LF" })), "a file without lines has the system's");
     assert!(e.call("fs:read", &[json!(e.dir.to_string_lossy())]).await.unwrap_err().contains("directory"));
     assert!(e.call("fs:read", &[json!("")]).await.unwrap_err().contains("path must be a non-empty string"));
     assert!(e.call("fs:read", &[json!(e.p("missing"))]).await.unwrap_err().starts_with("ENOENT"));
@@ -108,7 +108,7 @@ async fn long_text_is_chunked_and_chunks_expire_once_read() {
 async fn safe_save_backs_up_converts_eol_and_truncates() {
     let e = env("save");
     std::fs::write(e.p("s.txt"), "old").unwrap();
-    #[cfg(unix)]
+    #[cfg(unix)] // std has no file number on Windows
     let ino = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(e.p("s.txt")).unwrap());
     for i in 0..5 {
         let r = e.ok("fs:write", &[json!(e.p("s.txt")), json!(format!("v{i}\nline")), json!({ "encoding": "utf8", "eol": "CRLF" })]).await;
@@ -160,13 +160,13 @@ async fn unrepresentable_characters_ask_utf8_or_replace() {
     assert!(e.call("fs:write", &[json!(e.p("w.txt")), json!("x"), json!({ "encoding": "klingon" })]).await.is_err());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn readonly_files_need_clear_readonly_option() {
-    use std::os::unix::fs::PermissionsExt;
     let e = env("ro");
     std::fs::write(e.p("ro2.txt"), "x").unwrap();
-    std::fs::set_permissions(e.p("ro2.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut perms = std::fs::metadata(e.p("ro2.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(e.p("ro2.txt"), perms).unwrap();
     assert_eq!(e.ok("fs:stat", &[json!(e.p("ro2.txt"))]).await["readonly"], true);
     assert_eq!(e.ok("fs:write", &[json!(e.p("ro2.txt")), json!("y"), json!({})]).await["error"], "readonly");
     assert_eq!(e.ok("fs:write", &[json!(e.p("ro2.txt")), json!("y"), json!({ "clearReadonly": true })]).await["ok"], true);
@@ -207,7 +207,8 @@ async fn chunked_write_bytes_list_mkdir_create_rename() {
 #[tokio::test]
 async fn normalize_follows_the_host_platform() {
     let e = env("norm");
-    assert_eq!(e.ok("fs:normalize", &[json!("/a/B/../c")]).await, "/a/c");
+    let drive = std::env::current_dir().unwrap().to_string_lossy()[..2].to_lowercase();
+    assert_eq!(e.ok("fs:normalize", &[json!("/a/B/../c")]).await, if cfg!(windows) { format!("{drive}\\a\\c") } else { "/a/c".into() });
     assert!(e.call("fs:normalize", &[json!(3)]).await.is_err());
 }
 

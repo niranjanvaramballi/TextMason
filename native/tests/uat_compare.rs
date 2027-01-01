@@ -170,8 +170,7 @@ fn at_031_034_text_written_by_hand_is_kept_and_undone(cx: &mut TestAppContext) {
     a.palette("Merge: Edit Block…");
     // the box holds the conflict with its markers; all of it is replaced
     a.wait("dialog", |w, cx| w.features.dialog.read(cx).form().is_some_and(|f| f.title == "Edit merged block"));
-    let all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
-    a.keys(all);
+    a.keys("ctrl-a");
     a.cx.simulate_input("hand");
     a.keys("enter");
     assert_eq!(now(&mut a), ("a\nhand\nc".to_string(), 0));

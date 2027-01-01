@@ -1,5 +1,6 @@
 //! Process helpers shared by the pty and the process services: UTF-8 stream decoding, process-tree kill, a process's cwd.
 use std::time::Duration;
+use tm_core::processes::{self, descendants};
 
 /// Decode a chunk of a byte stream; an incomplete UTF-8 sequence at the end is kept in `carry` for the next chunk, and
 /// invalid bytes become U+FFFD (like Node's `toString`).
@@ -28,27 +29,6 @@ fn incomplete_tail(b: &[u8]) -> usize {
         return if back < need { back } else { 0 };
     }
     0
-}
-
-/// Process ids of every descendant of `pid`, from `ps -A -o pid=,ppid=` output, deepest last.
-pub fn descendants(pid: u32, ps_output: &str) -> Vec<u32> {
-    let mut kids: std::collections::HashMap<u32, Vec<u32>> = Default::default();
-    for line in ps_output.lines() {
-        let mut f = line.split_whitespace().map(|x| x.parse::<u32>().ok());
-        if let (Some(Some(c)), Some(Some(p))) = (f.next(), f.next()) {
-            if c != 0 && p != 0 {
-                kids.entry(p).or_default().push(c);
-            }
-        }
-    }
-    let (mut out, mut stack) = (vec![], vec![pid]);
-    while let Some(p) = stack.pop() {
-        for &c in kids.get(&p).into_iter().flatten() {
-            out.push(c);
-            stack.push(c);
-        }
-    }
-    out
 }
 
 #[derive(Debug, PartialEq)]
@@ -89,26 +69,21 @@ pub fn send_signal(pid: i32, sig: i32) -> bool {
     unsafe { libc::kill(pid, sig) == 0 }
 }
 
+/// Starts `taskkill` and does not wait for it: it also does its work when the app quits right after.
 #[cfg(windows)]
 pub fn taskkill(args: &[String]) -> bool {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("taskkill").args(args).creation_flags(0x0800_0000).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
-}
-
-fn process_table() -> Option<String> {
-    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    std::process::Command::new("taskkill").args(args).creation_flags(0x0800_0000).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok()
 }
 
 /// Kill a process and its descendants. Returns immediately; the SIGKILL follow-up runs on a short-lived thread.
-pub fn kill_process_tree(platform: &str, pid: u32, force: bool) {
-    let ps = if platform == "win32" { None } else { process_table() };
+/// False when nothing could be started to do it (Windows).
+pub fn kill_process_tree(platform: &str, pid: u32, force: bool) -> bool {
+    let ps = if platform == "win32" { None } else { processes::table() };
     match kill_plan(platform, pid, force, ps.as_deref()) {
         KillPlan::Taskkill(args) => {
             #[cfg(windows)]
-            std::thread::spawn(move || {
-                taskkill(&args);
-            });
+            return taskkill(&args);
             #[cfg(not(windows))]
             drop(args);
         }
@@ -129,6 +104,7 @@ pub fn kill_process_tree(platform: &str, pid: u32, force: bool) {
         #[cfg(not(unix))]
         KillPlan::Signals { .. } => {}
     }
+    true
 }
 
 /// Current working folder of a process (a shell after `cd`), or None where the OS offers no cheap way to ask.
@@ -170,8 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn process_tree_parsing_and_plans() {
-        assert_eq!(descendants(1, "\n2 1\nbad\n3 2\n4 1\n"), vec![2, 4, 3]);
+    fn kill_plans() {
         assert_eq!(kill_plan("win32", 77, false, None), KillPlan::Taskkill(vec!["/pid".into(), "77".into(), "/T".into(), "/F".into()]));
         let ps = "10 1\n11 10\n12 11\n 13  99\n";
         assert_eq!(kill_plan("linux", 10, true, Some(ps)), KillPlan::Signals { pids: vec![10, 11, 12], first: SIGKILL, escalate: false });

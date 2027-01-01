@@ -52,6 +52,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct FlowState {
     unacked: u64,
     paused: bool,
+    released: bool,
     closed: bool,
 }
 
@@ -66,7 +67,7 @@ impl Flow {
     pub(crate) fn sent(&self, chars: u64, high: u64) {
         let mut s = lock(&self.state);
         s.unacked += chars;
-        if s.unacked > high {
+        if s.unacked > high && !s.released {
             s.paused = true;
         }
     }
@@ -85,6 +86,12 @@ impl Flow {
             s.paused = false;
             self.resumed.notify_all();
         }
+    }
+    /// From now on nothing waits for the UI.
+    pub(crate) fn release(&self) {
+        let mut s = lock(&self.state);
+        (s.released, s.paused) = (true, false);
+        self.resumed.notify_all();
     }
     pub(crate) fn close(&self) {
         lock(&self.state).closed = true;
@@ -334,12 +341,14 @@ pub async fn cwd(id: &Value) -> Res {
 }
 
 fn kill_term(t: &Term, force: bool) {
-    if let Some(pid) = t.pid {
-        sys::kill_process_tree(t.platform, pid, force);
-    }
-    // Windows: taskkill runs asynchronously, so terminate the shell directly as well. POSIX: after SIGKILL the pid may
-    // already be reaped, and signalling it again could hit an unrelated process.
-    if !(force && cfg!(unix)) {
+    // macOS lets a program end only when its last output has been read, and the UI may be gone (or have dropped the tab)
+    t.flow.release();
+    let started = t.pid.is_some_and(|pid| sys::kill_process_tree(t.platform, pid, force));
+    // Windows: taskkill finds the programs of the shell only while the shell is there, so the shell is not terminated
+    // here unless taskkill is missing. POSIX: after SIGKILL the pid may already be reaped, and signalling it again could
+    // hit an unrelated process.
+    let directly = if cfg!(windows) { !started } else { !force };
+    if directly {
         let _ = lock(&t.killer).kill();
     }
 }

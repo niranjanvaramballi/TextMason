@@ -89,13 +89,17 @@ pub fn kill_tree(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tm_core::testing::process_alive;
 
-    #[cfg(unix)]
     #[tokio::test]
-    async fn kill_tree_stops_the_whole_group() {
-        let spec = SpawnSpec { command: "/bin/sh".into(), args: vec!["-c".into(), "sleep 30 & echo $!; wait".into()], shell: false };
-        let env: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
-        let mut child = build_command(&spec, "/", &env).spawn().unwrap();
+    async fn kill_tree_stops_what_the_server_started() {
+        let spec = if cfg!(windows) {
+            let script = "$p = Start-Process ping -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru; $p.Id; Start-Sleep 30";
+            SpawnSpec { command: "powershell".into(), args: ["-NoProfile", "-Command", script].map(String::from).to_vec(), shell: false }
+        } else {
+            SpawnSpec { command: "/bin/sh".into(), args: vec!["-c".into(), "sleep 30 & echo $!; wait".into()], shell: false }
+        };
+        let mut child = build_command(&spec, if cfg!(windows) { "C:\\" } else { "/" }, &std::env::vars().collect()).spawn().unwrap();
         let pid = child.id().unwrap();
         track(pid);
         let mut line = String::new();
@@ -104,21 +108,15 @@ mod tests {
             let mut out = tokio::io::BufReader::new(child.stdout.take().unwrap());
             out.read_line(&mut line).await.unwrap();
         }
-        let helper: i32 = line.trim().parse().unwrap();
+        let helper: u32 = line.trim().parse().unwrap();
+        assert!(process_alive(helper));
         kill_all();
         child.wait().await.unwrap();
-        // the helper was reparented and may be a zombie for a moment: poll until it is gone
-        let mut gone = false;
-        for _ in 0..50 {
-            // SAFETY: probing a pid with signal 0.
-            if unsafe { libc::kill(helper, 0) } != 0 {
-                gone = true;
-                break;
-            }
+        let t0 = std::time::Instant::now();
+        while process_alive(helper) {
+            assert!(t0.elapsed().as_secs() < 10, "helper still running");
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let state = std::fs::read_to_string(format!("/proc/{helper}/stat")).unwrap_or_default();
-        assert!(gone || state.contains(") Z"), "helper still running: {state}");
         untrack(pid);
     }
 }

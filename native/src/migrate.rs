@@ -138,12 +138,12 @@ mod tests {
         assert!(!new.join(MARKER).exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn links_are_not_followed() {
         let (old, new) = dirs("migrate-links");
-        std::os::unix::fs::symlink("/etc", old.join("User").join("etc")).unwrap();
-        std::os::unix::fs::symlink("/etc", old.join("Backups")).unwrap();
+        let elsewhere = tm_core::testing::temp_dir("migrate-elsewhere");
+        tm_core::testing::link_dir(&elsewhere, &old.join("User").join("etc"));
+        tm_core::testing::link_dir(&elsewhere, &old.join("Backups"));
         assert_eq!(from_electron(&old, &new), ["User", "HotExit"]);
         assert!(!new.join("User").join("etc").exists() && !new.join("Backups").exists());
     }

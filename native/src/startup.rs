@@ -71,6 +71,18 @@ fn helpers(text: &str) -> [Vec<&str>; 4] {
     [vec!["zenity", "--error", "--no-markup", "--title", TITLE, "--text", text], vec!["kdialog", "--title", TITLE, "--error", text], vec!["xmessage", "-center", text], vec!["notify-send", TITLE, text]]
 }
 
+/// A program started with Ctrl+C disabled (some launchers and CI services do this) passes that on to every child, and
+/// then Ctrl+C in the terminal cannot stop a running command. Turn it on again, so terminals inherit it.
+#[cfg(windows)]
+pub fn enable_ctrl_c_for_children() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    // SAFETY: a documented Win32 call with a null handler; it only changes this process's Ctrl+C flag
+    unsafe { SetConsoleCtrlHandler(None, 0) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

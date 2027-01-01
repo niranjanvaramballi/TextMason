@@ -225,6 +225,7 @@ mod tests {
         assert_eq!(which("x", "win32", &env(&[("PATH", "rel;C:\\a")]), &|p| p == "rel\\x.COM"), None, "relative PATH entries are ignored");
     }
 
+    // Windows has no execute bit: there the extension decides, see `which_on_every_platform`
     #[cfg(unix)]
     #[test]
     fn which_checks_the_execute_bit() {
@@ -321,16 +322,16 @@ mod tests {
         assert_eq!(global_tsserver("C:\\g\\bin\\tsls.cmd", true, &|p| p == "C:\\g\\bin\\node_modules\\typescript\\lib\\tsserver.js").unwrap(), "C:\\g\\bin\\node_modules\\typescript\\lib\\tsserver.js");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn real_path_resolves_symlinks_and_missing_tails() {
-        let d = std::fs::canonicalize(tm_core::testing::temp_dir("lsp-rp")).unwrap();
+    fn real_path_resolves_links_and_missing_tails() {
+        let d = tm_core::testing::real_path(&tm_core::testing::temp_dir("lsp-rp"));
         std::fs::create_dir(d.join("real")).unwrap();
-        std::os::unix::fs::symlink(d.join("real"), d.join("ln")).unwrap();
-        let s = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
-        assert_eq!(real_path(&s(d.join("ln"))), s(d.join("real")));
-        assert_eq!(real_path(&s(d.join("ln/new/f.txt"))), s(d.join("real/new/f.txt")));
-        assert_eq!(real_path(&s(d.join("real/../x.txt"))), s(d.join("x.txt")));
-        assert_eq!(real_path("/"), "/");
+        tm_core::testing::link_dir(&d.join("real"), &d.join("ln"));
+        let s = |rel: &[&str]| rel.iter().fold(d.clone(), |p, part| p.join(part)).to_string_lossy().into_owned();
+        assert_eq!(real_path(&s(&["ln"])), s(&["real"]));
+        assert_eq!(real_path(&s(&["ln", "new", "f.txt"])), s(&["real", "new", "f.txt"]));
+        assert_eq!(real_path(&s(&["real", "..", "x.txt"])), s(&["x.txt"]));
+        let root = if cfg!(windows) { "C:\\" } else { "/" };
+        assert_eq!(real_path(root), root);
     }
 }

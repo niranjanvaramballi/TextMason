@@ -9144,6 +9144,7 @@ dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

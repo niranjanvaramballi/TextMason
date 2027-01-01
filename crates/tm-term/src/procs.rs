@@ -20,8 +20,26 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 struct Proc {
-    pid: Option<u32>,
+    tree: Tree,
     stdin: Option<Arc<tokio::sync::Mutex<ChildStdin>>>,
+}
+
+/// A started program and what it starts.
+#[derive(Clone)]
+struct Tree {
+    pid: Option<u32>,
+    #[cfg(windows)]
+    job: Option<Arc<tm_core::processes::Job>>,
+}
+
+impl Tree {
+    fn of(child: &Child) -> Self {
+        Self {
+            pid: child.id(),
+            #[cfg(windows)]
+            job: child.raw_handle().and_then(tm_core::processes::Job::with).map(Arc::new),
+        }
+    }
 }
 
 static TOOLS: OnceLock<Mutex<HashMap<u64, Proc>>> = OnceLock::new();
@@ -70,8 +88,14 @@ fn spawn_error_code(e: &std::io::Error) -> i64 {
     -(e.raw_os_error().unwrap_or(1) as i64)
 }
 
-/// Group-wide kill: SIGTERM to the group, SIGKILL if anything is still alive after the grace period; taskkill /T /F on Windows.
-fn kill_tree(pid: u32, platform: &str) {
+/// Group-wide kill: SIGTERM to the group, SIGKILL if anything is still alive after the grace period; on Windows the job
+/// ends, or `taskkill /T /F` without one.
+fn kill_tree(tree: &Tree, platform: &str) {
+    #[cfg(windows)]
+    if tree.job.as_ref().is_some_and(|j| j.end()) {
+        return;
+    }
+    let Some(pid) = tree.pid else { return };
     if platform == "win32" {
         sys::kill_process_tree("win32", pid, true);
         return;
@@ -136,7 +160,7 @@ pub fn tool_run<H: Host + Clone>(host: &H, ctx: &Ctx, spec: &Value) -> Res {
     let host = host.clone();
     match cmd.spawn() {
         Ok(mut child) => {
-            lock(tools()).insert(id, Proc { pid: child.id(), stdin: None });
+            lock(tools()).insert(id, Proc { tree: Tree::of(&child), stdin: None });
             let stdin = child.stdin.take();
             tokio::spawn(run_child(host, id, child, stdin, "tool:output", "tool:exit", tools(), true));
         }
@@ -183,9 +207,9 @@ async fn run_child<H: Host, K: Send>(host: H, id: u64, mut child: Child, hold: K
 }
 
 pub fn tool_kill(ctx: &Ctx, id: &Value) -> Res {
-    let found = id.as_u64().and_then(|i| lock(tools()).get(&i).map(|p| p.pid));
-    if let Some(Some(pid)) = found {
-        kill_tree(pid, ctx.platform);
+    let found = id.as_u64().and_then(|i| lock(tools()).get(&i).map(|p| p.tree.clone()));
+    if let Some(tree) = &found {
+        kill_tree(tree, ctx.platform);
     }
     ok(found.is_some())
 }
@@ -203,13 +227,11 @@ pub async fn tool_filter(ctx: &Ctx, spec: &Value) -> Res {
         Ok(c) => c,
         Err(e) => return ok(json!({"code": spawn_error_code(&e), "stdout": "", "stderr": e.to_string()})),
     };
-    let pid = child.id();
+    let tree = Tree::of(&child);
     let platform = ctx.platform;
     let watchdog = tokio::spawn(async move {
         tokio::time::sleep(timeout).await;
-        if let Some(pid) = pid {
-            kill_tree(pid, platform);
-        }
+        kill_tree(&tree, platform);
     });
     let stdin = child.stdin.take();
     let feed = async move {
@@ -242,7 +264,7 @@ pub fn term_create<H: Host + Clone>(host: &H, ctx: &Ctx, opts: &Value) -> Res {
     match cmd.spawn() {
         Ok(mut child) => {
             let stdin = child.stdin.take().map(|s| Arc::new(tokio::sync::Mutex::new(s)));
-            lock(terms()).insert(id, Proc { pid: child.id(), stdin: stdin.clone() });
+            lock(terms()).insert(id, Proc { tree: Tree::of(&child), stdin: stdin.clone() });
             tokio::spawn(run_child(host, id, child, stdin, "term:data", "term:exit", terms(), false));
         }
         Err(e) => {
@@ -272,17 +294,17 @@ pub async fn term_write(id: &Value, data: &Value) -> Res {
 }
 
 pub fn term_kill(ctx: &Ctx, id: &Value) -> Res {
-    let found = id.as_u64().and_then(|i| lock(terms()).get(&i).map(|p| p.pid));
-    if let Some(Some(pid)) = found {
-        kill_tree(pid, ctx.platform);
+    let found = id.as_u64().and_then(|i| lock(terms()).get(&i).map(|p| p.tree.clone()));
+    if let Some(tree) = &found {
+        kill_tree(tree, ctx.platform);
     }
     ok(found.is_some())
 }
 
 pub fn kill_all_terms(platform: &str) {
-    let pids: Vec<u32> = lock(terms()).values().filter_map(|p| p.pid).collect();
-    for pid in pids {
-        kill_tree(pid, platform);
+    let trees: Vec<Tree> = lock(terms()).values().map(|p| p.tree.clone()).collect();
+    for tree in trees {
+        kill_tree(&tree, platform);
     }
 }
 

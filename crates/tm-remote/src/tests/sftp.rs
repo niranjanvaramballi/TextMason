@@ -1,7 +1,8 @@
-use super::servers::{start_ssh, SshOpts, PASSWORD};
+use super::servers::{self, start_ssh, SshOpts, PASSWORD};
 use super::*;
 use crate::secrets::SecretStore;
 use russh::keys::ssh_key::LineEnding;
+use tm_core::testing::{link_dir, link_file};
 
 fn opts(port: u16, auth: Value) -> Value {
     json!({"kind": "sftp", "host": "127.0.0.1", "port": port, "user": "me", "auth": auth})
@@ -95,23 +96,22 @@ async fn file_operations_round_trip() {
     assert!(t.call("remote:list", vec![json!(id), json!("/")]).await.unwrap_err().contains("Not connected"));
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn save_keeps_permissions_and_symlinks() {
-    use std::os::unix::fs::PermissionsExt;
     let s = start_ssh(SshOpts::default()).await;
     let t = T::new("sftp-perm");
     let id = connected(&t, s.port).await;
     std::fs::write(s.root.join("run.sh"), "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(s.root.join("run.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
+    servers::set_mode(&s.root.join("run.sh"), 0o750).unwrap();
     t.call("remote:write", vec![json!(id), json!("/run.sh"), b(b"#!/bin/sh\necho hi\n")]).await.unwrap();
-    assert_eq!(std::fs::metadata(s.root.join("run.sh")).unwrap().permissions().mode() & 0o777, 0o750);
+    assert_eq!(servers::mode(&s.root.join("run.sh")), 0o750);
 
     std::fs::write(s.root.join("target.txt"), "t").unwrap();
-    std::os::unix::fs::symlink(s.root.join("target.txt"), s.root.join("link.txt")).unwrap();
-    std::os::unix::fs::symlink(s.root.join("Missing"), s.root.join("dangling")).unwrap();
+    if !link_file(&s.root.join("target.txt"), &s.root.join("link.txt")) || !link_file(&s.root.join("Missing"), &s.root.join("dangling")) {
+        return;
+    }
     std::fs::create_dir(s.root.join("realdir")).unwrap();
-    std::os::unix::fs::symlink(s.root.join("realdir"), s.root.join("dirlink")).unwrap();
+    link_dir(&s.root.join("realdir"), &s.root.join("dirlink"));
     t.call("remote:write", vec![json!(id), json!("/link.txt"), b(b"through")]).await.unwrap();
     assert!(std::fs::symlink_metadata(s.root.join("link.txt")).unwrap().file_type().is_symlink());
     assert_eq!(std::fs::read_to_string(s.root.join("target.txt")).unwrap(), "through");

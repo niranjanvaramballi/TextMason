@@ -702,13 +702,15 @@ mod tests {
 
     #[test]
     fn norm_resolves_dots_and_folds_case_per_platform() {
-        assert_eq!(norm_for("linux", "/a/B/../c"), "/a/c");
-        assert_eq!(norm_for("linux", "/a/./b/"), "/a/b");
-        assert_eq!(norm_for("darwin", "/a/B/../C"), "/a/c");
-        assert_eq!(norm_for("win32", "/A/B"), "/a/b");
-        assert_eq!(norm_for("linux", "/.."), "/");
         let cwd = std::env::current_dir().unwrap();
-        assert_eq!(norm_for("linux", "rel/x"), cwd.join("rel/x").to_string_lossy());
+        // a path without a drive is on the current one
+        let here = |p: &str| if cfg!(windows) { format!("{}{}", &cwd.to_string_lossy()[..2], p.replace('/', "\\")) } else { p.to_string() };
+        assert_eq!(norm_for("linux", "/a/B/../c"), here("/a/c"));
+        assert_eq!(norm_for("linux", "/a/./b/"), here("/a/b"));
+        assert_eq!(norm_for("darwin", "/a/B/../C"), here("/a/c").to_lowercase());
+        assert_eq!(norm_for("win32", "/A/B"), here("/a/b").to_lowercase());
+        assert_eq!(norm_for("linux", "/.."), here("/"));
+        assert_eq!(norm_for("linux", "rel/x"), cwd.join("rel").join("x").to_string_lossy());
     }
 
     #[test]
@@ -855,14 +857,14 @@ mod tests {
         assert!(is_own_write("/never/written", &sig(&f)) == false);
     }
 
-    #[cfg(unix)]
     #[test]
     fn readonly_files_need_confirmation_then_save() {
-        use std::os::unix::fs::PermissionsExt;
         let d = temp_dir("ro");
         let f = d.join("ro.txt");
         std::fs::write(&f, "x").unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut perms = std::fs::metadata(&f).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&f, perms).unwrap();
         assert_eq!(stat(&f)["readonly"], true);
         assert_eq!(read(f.to_str().unwrap(), &ReadOpts::default(), &cfg()).unwrap().0["readonly"], true);
         let p = f.to_str().unwrap();
@@ -872,13 +874,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "y");
     }
 
-    #[cfg(unix)]
     #[test]
     fn symlinked_folders_list_as_folders_and_broken_links_do_not() {
         let d = temp_dir("links");
         std::fs::create_dir(d.join("real")).unwrap();
-        std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
-        std::os::unix::fs::symlink(d.join("missing-target"), d.join("broken")).unwrap();
+        tm_core::testing::link_dir(&d.join("real"), &d.join("link"));
+        std::fs::create_dir(d.join("target")).unwrap();
+        tm_core::testing::link_dir(&d.join("target"), &d.join("broken"));
+        std::fs::remove_dir(d.join("target")).unwrap();
         let l = list(d.to_str().unwrap()).unwrap();
         let get = |n: &str| l.as_array().unwrap().iter().find(|e| e["name"] == n).unwrap()["isDir"].clone();
         assert_eq!((get("link"), get("broken"), get("real")), (json!(true), json!(false), json!(true)));

@@ -3,11 +3,15 @@ use super::*;
 use crate::editor::Selection;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
+/// User tools run in the system's shell: a command line for sh, or the one for cmd.exe.
+fn either(sh: &'static str, cmd: &'static str) -> &'static str {
+    if cfg!(windows) { cmd } else { sh }
+}
+
 fn tools(cx: &mut VisualTestContext, wb: &Entity<Workbench>, list: Value) {
     wb.read_with(cx, |w, _| w.services.call_blocking("store:set", vec![json!("tools"), json!({ "tools": list })]).unwrap());
 }
 
-#[cfg(unix)]
 #[gpui::test]
 fn output_new_document_and_filter(cx: &mut TestAppContext) {
     let (wb, cx, dir) = setup(cx, "native-tools");
@@ -15,8 +19,8 @@ fn output_new_document_and_filter(cx: &mut TestAppContext) {
     std::fs::write(&file, "b\na\n").unwrap();
     open(cx, &wb, &file);
     tools(cx, &wb, json!([
-        { "name": "Show", "command": "echo \"$(FileName):2:1: error here\"; echo end; exit 3", "action": "output", "cwd": "$(FileDir)" },
-        { "name": "New", "command": "cat \"$(FilePath)\"", "action": "newdoc", "saveFirst": true },
+        { "name": "Show", "command": either("echo \"$(FileName):2:1: error here\"; echo end; exit 3", "echo $(FileName):2:1: error here& echo end& exit 3"), "action": "output", "cwd": "$(FileDir)" },
+        { "name": "New", "command": either("cat \"$(FilePath)\"", "type \"$(FilePath)\""), "action": "newdoc", "saveFirst": true },
         { "name": "Sort", "command": "sort", "action": "filter" }
     ]));
     cx.simulate_keystrokes("ctrl-1");
@@ -36,17 +40,16 @@ fn output_new_document_and_filter(cx: &mut TestAppContext) {
     assert!(status(cx, &wb).starts_with("No user tool #4"));
 }
 
-#[cfg(unix)]
 #[gpui::test]
 fn a_filter_replaces_only_the_selection_and_only_when_it_works(cx: &mut TestAppContext) {
     let (wb, cx, _) = setup(cx, "native-filter");
     typed(cx, &wb, "one two three");
     wb.update(cx, |w, _| w.state.doc_mut().unwrap().doc.model.set_selections(vec![Selection::new(4, 7)], 0));
     wb.update(cx, |w, cx| w.filter_through_command(cx));
-    fill(cx, &wb, &[("value", "tr a-z A-Z")]);
+    fill(cx, &wb, &[("value", either("tr a-z A-Z", "powershell -NoProfile -Command \"[Console]::Write([Console]::In.ReadToEnd().ToUpper())\""))]);
     wait_until(cx, &wb, "filtered", |w| w.state.doc().unwrap().doc.model.text() == "one TWO three");
     wb.update(cx, |w, cx| w.filter_through_command(cx));
-    fill(cx, &wb, &[("value", "echo no >&2; exit 2")]);
+    fill(cx, &wb, &[("value", either("echo no >&2; exit 2", "echo no>&2& exit 2"))]);
     wait_until(cx, &wb, "failure told", |w| w.state.status.as_ref().is_some_and(|s| s.0 == "Filter failed (exit 2): no" || s.0.starts_with("Filter failed (exit 2): no")));
     assert_eq!(text(cx, &wb), "one TWO three");
 }

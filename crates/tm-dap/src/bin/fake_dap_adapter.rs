@@ -1,8 +1,12 @@
 //! A scripted Debug Adapter Protocol adapter for tests. Speaks DAP on stdio, or on TCP with `--server <port>` (one
 //! debug session per connection). The "program" is a list of lines; execution moves one line per step.
 //!
-//! Flags: `--restart` advertises the restart request; `--slow` writes every small message in pieces; `--tag=<x>` is ignored (tests use it to find their adapters); `--junk` sends
-//! malformed frames before the initialize response. Launch arguments: lines, stopOnEntry, runInTerminal ("integrated" or
+//! Flags: `--restart` advertises the restart request; `--slow` writes every small message in pieces; `--pids=<folder>`
+//! leaves a file named after the process id there (tests find their adapters by it); `--junk` sends malformed frames
+//! before the initialize response; `--chatty` first writes 3000 lines of 51 bytes to stderr.
+//! Other programs the tests need on every system: `--debuggee` prints a greeting, `--exit=<code>` ends at once,
+//! `--sleep` does nothing for a minute, and `--tree=<file>` starts a `--sleep` of its own, writes its process id to the
+//! file and waits for it, or with `--leave` ends right away. Launch arguments: lines, stopOnEntry, runInTerminal ("integrated" or
 //! "external"), startChild, failLaunch, noInitialized, crashAtConfigurationDone, bigOutput.
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
@@ -148,7 +152,7 @@ impl<R: Read, W: Write> Session<R, W> {
                     return self.reply(&r, json!({}), Some("Launch failed"));
                 }
                 if let Some(kind) = args["runInTerminal"].as_str() {
-                    let res = self.reverse("runInTerminal", json!({"kind": kind, "title": "fake", "cwd": std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), "args": ["sh", "-c", "echo hello from debuggee $FAKE_DAP ${HOME-home-unset}"], "env": {"FAKE_DAP": "1", "HOME": null}}));
+                    let res = self.reverse("runInTerminal", json!({"kind": kind, "title": "fake", "cwd": std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(), "args": [std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(), "--debuggee"], "env": {"FAKE_DAP": "1", "HOME": null}}));
                     self.event("output", json!({"category": "console", "output": format!("runInTerminal: {res}\n")}));
                 }
                 if args["startChild"] == true {
@@ -262,6 +266,45 @@ impl<R: Read, W: Write> Session<R, W> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let value = |flag: &str| args.iter().find_map(|a| a.strip_prefix(flag));
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if let Some(dir) = value("--pids=") {
+        std::fs::write(std::path::Path::new(dir).join(std::process::id().to_string()), "").unwrap();
+    }
+    if has("--chatty") {
+        for i in 1..=3000 {
+            eprint!("{i:050}\n");
+        }
+    }
+    if has("--debuggee") {
+        let var = |k: &str, missing: &str| std::env::var(k).unwrap_or_else(|_| missing.into());
+        println!("hello from debuggee {} {}", var("FAKE_DAP", ""), var("HOME", "home-unset"));
+        return;
+    }
+    if let Some(code) = value("--exit=") {
+        std::process::exit(code.parse().unwrap());
+    }
+    if has("--sleep") {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
+    if let Some(file) = value("--tree=") {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.arg("--sleep");
+        #[cfg(unix)]
+        if has("--own-group") {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
+        let mut child = cmd.spawn().unwrap();
+        // complete once it is there
+        let part = format!("{file}.part");
+        std::fs::write(&part, child.id().to_string()).unwrap();
+        std::fs::rename(part, file).unwrap();
+        if !has("--leave") {
+            let _ = child.wait();
+        }
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--server") {
         let port: u16 = args.get(i + 1).and_then(|p| p.parse().ok()).unwrap_or(0);
         let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { std::process::exit(2) };

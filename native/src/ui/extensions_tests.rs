@@ -64,7 +64,8 @@ fn marketplace_install_update_disable_and_uninstall(cx: &mut TestAppContext) {
     // a newer version in the index is offered in both tabs
     cache_index(&r, "1.1.0");
     r.wb.update(cx, |w, cx| w.ext_load_market(false, cx));
-    r.wait(cx, "update offered", |w, _| w.features.ext.model.updates() == 1);
+    // the card has it from the index, the list of what is installed from the service, which may know it first
+    r.wait(cx, "update offered", |w, _| w.features.ext.model.updates() == 1 && w.features.ext.model.market.as_ref().is_some_and(|m| m.cards[0].update));
     r.click(cx, install);
     r.wait(cx, "update question", |w, app| w.features.dialog.read(app).form().is_some_and(|f| f.detail.iter().any(|d| d.contains("replaces version 1.0.0"))));
     r.dialog(cx, "Install TOML Language", &[], false);

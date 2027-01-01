@@ -86,9 +86,87 @@ pub mod bytes {
     }
 }
 
+/// The processes a program has started, for ending a whole process tree.
+pub mod processes {
+    #[cfg(windows)]
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+    };
+
+    /// A Windows job: a program and everything it starts. `taskkill /T` goes by the parent of each process, so it misses
+    /// what is left of a program that has ended itself, and what Git's `sh` starts.
+    #[cfg(windows)]
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job handle may be used from any thread.
+    #[cfg(windows)]
+    unsafe impl Send for Job {}
+    // SAFETY: as above; the calls made through it are thread-safe.
+    #[cfg(windows)]
+    unsafe impl Sync for Job {}
+
+    #[cfg(windows)]
+    impl Job {
+        /// Puts a program that was just started into a job of its own; None when Windows refuses.
+        pub fn with(process: std::os::windows::io::RawHandle) -> Option<Self> {
+            // SAFETY: null asks for a job without a name and with default security; both handles are valid here.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let job = Self(handle);
+                (AssignProcessToJobObject(handle, process as HANDLE) != 0).then_some(job)
+            }
+        }
+
+        pub fn end(&self) -> bool {
+            // SAFETY: the handle is valid until `drop`.
+            unsafe { TerminateJobObject(self.0, 1) != 0 }
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle is owned by this value and closed once. Closing it does not end the programs.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// `pid ppid` of every process, one per line; None when `ps` cannot be run (and on Windows, where `taskkill` walks the tree).
+    pub fn table() -> Option<String> {
+        let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Process ids of every descendant of `pid` in such a table, children before their own children.
+    pub fn descendants(pid: u32, table: &str) -> Vec<u32> {
+        let mut kids: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        for line in table.lines() {
+            let mut f = line.split_whitespace().map(|x| x.parse::<u32>().ok());
+            if let (Some(Some(c)), Some(Some(p))) = (f.next(), f.next()) {
+                if c != 0 && p != 0 {
+                    kids.entry(p).or_default().push(c);
+                }
+            }
+        }
+        let (mut out, mut stack) = (vec![], vec![pid]);
+        while let Some(p) = stack.pop() {
+            for &c in kids.get(&p).into_iter().flatten() {
+                out.push(c);
+                stack.push(c);
+            }
+        }
+        out
+    }
+}
+
 /// Test double: records events, answers `ask` from a script, uses a temp folder as user data.
 pub mod testing {
     use super::*;
+    use std::path::Path;
     use std::sync::Mutex;
 
     pub struct MockHost {
@@ -132,6 +210,86 @@ pub mod testing {
         let d = std::env::temp_dir().join(format!("tm-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The real path the way the app writes it: links resolved, without Windows' `\\?\` prefix (which cmd.exe and Git
+    /// do not accept as a folder).
+    pub fn real_path(p: &Path) -> PathBuf {
+        let real = std::fs::canonicalize(p).unwrap();
+        let plain = real.to_string_lossy().strip_prefix(r"\\?\").map(PathBuf::from);
+        plain.unwrap_or(real)
+    }
+
+    /// Terminal output without escape sequences and white space: Windows' pseudo-terminal moves the cursor where a program
+    /// printed spaces, and wraps long lines.
+    pub fn dense(s: &str) -> String {
+        let (mut out, mut it) = (String::new(), s.chars().peekable());
+        while let Some(c) = it.next() {
+            if c == '\u{1b}' {
+                match it.next() {
+                    Some('[') => while it.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                    Some(']') => while it.next().is_some_and(|c| c != '\u{7}') {},
+                    _ => {}
+                }
+            } else if !c.is_whitespace() {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// `pid ppid` of every process on any system.
+    pub fn process_table() -> String {
+        if cfg!(windows) {
+            let list = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }";
+            let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", list]).output().unwrap();
+            return String::from_utf8_lossy(&out.stdout).into_owned();
+        }
+        processes::table().unwrap()
+    }
+
+    /// Whether a process is running. One that has ended but was not reaped yet (a zombie) is not.
+    pub fn process_alive(pid: u32) -> bool {
+        let run = |program: &str, args: &[&str]| String::from_utf8_lossy(&std::process::Command::new(program).args(args).output().unwrap().stdout).into_owned();
+        if cfg!(windows) {
+            return run("tasklist", &["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).contains(&format!("\"{pid}\""));
+        }
+        let state = run("ps", &["-o", "stat=", "-p", &pid.to_string()]);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    /// Lets a script be started as a program. Windows goes by the name's extension instead.
+    pub fn make_executable(p: &Path) {
+        #[cfg(unix)]
+        std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        #[cfg(not(unix))]
+        let _ = p;
+    }
+
+    /// Makes `link` lead to the folder `target`. Windows: a junction, which needs no special right.
+    pub fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(not(unix))]
+        {
+            let o = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).output().unwrap();
+            assert!(o.status.success(), "mklink: {}", String::from_utf8_lossy(&o.stderr));
+        }
+    }
+
+    /// Makes `link` lead to the file `target`, which may be missing. False when Windows does not let this user make
+    /// links (neither an administrator nor in developer mode); with TEXTMASON_REQUIRE_TOOLS=1 that is a failure.
+    #[must_use]
+    pub fn link_file(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_file(target, link) {
+            const PRIVILEGE_NOT_HELD: i32 = 1314;
+            assert!(e.raw_os_error() == Some(PRIVILEGE_NOT_HELD) && std::env::var("TEXTMASON_REQUIRE_TOOLS").as_deref() != Ok("1"), "{e}");
+            return false;
+        }
+        true
     }
 }
 
@@ -177,6 +335,24 @@ mod tests {
         assert_eq!(Args(&a).bytes(0).unwrap().len(), 4);
         assert!(Args(&[]).bytes(0).is_err());
         assert_eq!(ok(5).unwrap(), json!(5));
+    }
+
+    #[test]
+    fn the_process_tree_is_read_from_a_table() {
+        assert_eq!(processes::descendants(1, "\n2 1\nbad\n3 2\n4 1\n"), vec![2, 4, 3]);
+        let mut child = if cfg!(windows) { std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn() } else { std::process::Command::new("sleep").arg("60").spawn() }.unwrap();
+        assert!(processes::descendants(std::process::id(), &testing::process_table()).contains(&child.id()));
+        assert!(testing::process_alive(child.id()));
+        child.kill().unwrap();
+        #[cfg(unix)]
+        {
+            let t0 = std::time::Instant::now();
+            while testing::process_alive(child.id()) {
+                assert!(t0.elapsed().as_secs() < 5, "a zombie is not alive");
+            }
+        }
+        child.wait().unwrap();
+        assert!(!testing::process_alive(child.id()));
     }
 
     #[test]

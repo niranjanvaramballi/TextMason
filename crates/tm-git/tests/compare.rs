@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
+use tm_core::testing::link_dir;
 use tm_git::Transport;
 
 async fn names_status(t: &T, repo: &Path, a: &str, b: &str) -> Vec<String> {
@@ -36,12 +37,9 @@ async fn git_service_against_a_real_repository_with_a_merge_conflict() {
     assert_eq!(t.ok("root", vec![p(tmp())]).await, Value::Null);
     assert_eq!(t.ok("root", vec![p(&repo.join("App.java"))]).await, r); // file path -> its repository
     assert_eq!(t.ok("root", vec![p(&tmp().join("missing"))]).await, Value::Null);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&repo, tmp().join("cmp-link")).unwrap();
-        let shown = t.ok("show", vec![r.clone(), json!("HEAD"), p(&tmp().join("cmp-link/App.java"))]).await;
-        assert!(shown.as_str().unwrap().contains("a = 100")); // symlinked path to the repo is inside
-    }
+    link_dir(&repo, &tmp().join("cmp-link"));
+    let shown = t.ok("show", vec![r.clone(), json!("HEAD"), p(&tmp().join("cmp-link").join("App.java"))]).await;
+    assert!(shown.as_str().unwrap().contains("a = 100")); // a path through a link to the repository is inside
     let log = t.ok("log", vec![r.clone(), p(&repo.join("App.java")), json!(0)]).await;
     assert_eq!(log.as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap()).collect::<Vec<_>>(), ["main work", "init"]);
     assert_eq!(t.ok("log", vec![r.clone()]).await.as_array().unwrap().len(), 2);
@@ -123,7 +121,6 @@ async fn unstage_falls_back_to_rm_cached_in_a_repository_without_commits() {
     assert_eq!(t.ok("status", vec![r]).await["branch"], "fresh");
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repository_config_cannot_run_programs_core_fsmonitor_hooks() {
     let t = T::new();
@@ -131,50 +128,47 @@ async fn a_repository_config_cannot_run_programs_core_fsmonitor_hooks() {
     fs::create_dir(&evil).unwrap();
     sh(&evil, &["init", "-q"]);
     let marker = tmp().join("PWNED");
-    sh(&evil, &["config", "core.fsmonitor", &format!("touch \"{}\"; true", marker.display())]);
+    sh(&evil, &["config", "core.fsmonitor", &format!("touch \"{}\"; true", slashed(&marker))]);
     w(&evil, "f", "x");
     t.ok("status", vec![p(&evil)]).await;
     assert!(t.err("stage", vec![p(&evil), json!(["f"])]).await.contains("untrusted"));
     assert!(!marker.exists());
 }
 
-/// A shell script that plays Git, so error paths can be driven without a real repository.
-#[cfg(unix)]
-fn fake_git(name: &str, body: &str) -> T {
-    let f = tmp().join(name);
-    fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let t = T::with(git_with(Transport::Auto, Duration::from_secs(5), Some(Some(s(&f)))));
-    t
+/// A program that plays Git (src/bin/fake-git.rs), so error paths can be driven without a real repository.
+fn fake_git(name: &str, rules: Value) -> T {
+    let f = tmp().join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_fake-git"), &f).unwrap();
+    fs::write(tmp().join(name).with_extension("json"), rules.to_string()).unwrap();
+    T::with(git_with(Transport::Auto, Duration::from_secs(5), Some(Some(s(&f)))))
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn git_service_error_paths_with_a_scripted_git() {
     let dir = p(tmp());
-    let boom = fake_git("fake-boom", "echo 'fatal: boom' >&2; echo more >&2; exit 128");
+    let boom = fake_git("fake-boom", json!([{ "err": "fatal: boom\nmore\n", "code": 128 }]));
     assert!(boom.err("status", vec![dir.clone()]).await.starts_with("fatal: boom"));
     assert_eq!(boom.err("log", vec![dir.clone()]).await, "fatal: boom");
-    let silent = fake_git("fake-silent", "exit 1");
+    let silent = fake_git("fake-silent", json!([{ "code": 1 }]));
     assert_eq!(silent.err("log", vec![dir.clone()]).await, "git failed");
     // no branch at all
-    let nohead = fake_git("fake-nohead", r#"case "$*" in *symbolic-ref*|*rev-parse*) echo 'no head' >&2; exit 1;; *) printf ' M a\0';; esac"#);
+    let nohead = fake_git("fake-nohead", json!([{ "when": ["symbolic-ref", "rev-parse"], "err": "no head\n", "code": 1 }, { "out": " M a\0" }]));
     assert_eq!(nohead.ok("status", vec![dir.clone()]).await["branch"], "(no branch)");
-    let det = fake_git("fake-detached", r#"case "$*" in *symbolic-ref*) exit 1;; *--short*) echo abc1234;; *rev-parse*) exit 1;; esac"#);
+    let det = fake_git("fake-detached", json!([{ "when": ["symbolic-ref"], "code": 1 }, { "when": ["--short"], "out": "abc1234\n" }, { "when": ["rev-parse"], "code": 1 }]));
     assert_eq!(det.ok("status", vec![dir.clone()]).await["branch"], "(detached abc1234)");
-    let other = fake_git("fake-else", "echo 'fatal: something else' >&2; exit 1");
+    let other = fake_git("fake-else", json!([{ "err": "fatal: something else\n", "code": 1 }]));
     assert!(other.err("show", vec![dir.clone(), json!("HEAD"), json!("a")]).await.contains("something else"));
-    let gone = fake_git("fake-gone", "echo \"fatal: path 'a' exists on disk, but not in 'HEAD'\" >&2; exit 128");
+    let gone = fake_git("fake-gone", json!([{ "err": "fatal: path 'a' exists on disk, but not in 'HEAD'\n", "code": 128 }]));
     assert_eq!(gone.ok("show", vec![dir.clone(), json!("HEAD"), json!("a")]).await, Value::Null);
-    let text = fake_git("fake-text", r#"case "$*" in *"-s "*) echo 2;; *) printf hi;; esac"#);
+    let text = fake_git("fake-text", json!([{ "when": ["-s "], "out": "2\n" }, { "out": "hi" }]));
     assert_eq!(text.ok("show", vec![dir.clone(), json!("HEAD"), json!("a")]).await, json!("hi"));
-    let huge = fake_git("fake-huge", "echo 999999999");
+    let huge = fake_git("fake-huge", json!([{ "out": "999999999\n" }]));
     assert!(huge.err("show", vec![dir.clone(), json!("HEAD"), json!("a")]).await.contains("too large"));
-    let nocommits = fake_git("fake-nocommits", "echo 'fatal: your current branch does not have any commits yet' >&2; exit 128");
+    let nocommits = fake_git("fake-nocommits", json!([{ "err": "fatal: your current branch does not have any commits yet\n", "code": 128 }]));
     assert_eq!(nocommits.ok("log", vec![dir.clone()]).await, json!([]));
     assert_eq!(nocommits.ok("graph", vec![dir.clone()]).await, json!([]));
     assert!(boom.err("unstage", vec![dir.clone(), json!(["a"])]).await.contains("untrusted"));
-    let empty = fake_git("fake-empty", "true");
+    let empty = fake_git("fake-empty", json!([]));
     assert_eq!(empty.ok("log", vec![dir.clone(), Value::Null, json!("abc")]).await, json!([]));
     // an unusable working folder is reported as such, not as a missing Git
     let e = empty.err("status", vec![p(&tmp().join("no-such-folder"))]).await;
