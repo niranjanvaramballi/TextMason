@@ -67,7 +67,7 @@ fn a_binary_file_is_changed_byte_by_byte_and_saved(cx: &mut TestAppContext) {
     // a click puts the cursor on a byte
     let at = r.read(cx, |_, cx| {
         let v = v.read(cx);
-        v.body.origin + point(v.char_width * (hex_col(3) as f32 + 0.5), px(ROW * 1.5))
+        v.body.origin + point(px(LEFT) + v.char_width * (hex_col(3) as f32 + 0.5), px(ROW * 1.5))
     });
     let top = r.read(cx, |_, cx| v.read(cx).top);
     cx.simulate_click(at, Modifiers::default());

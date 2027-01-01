@@ -502,7 +502,7 @@ impl Workbench {
             body = body.child(
                 row(SharedString::from(format!("debug-config-{i}")))
                     .cursor_pointer()
-                    .child(svg().path("icons/debug-continue.svg").size(px(13.)).text_color(hex(t.accent)))
+                    .child(svg().path("icons/debug-continue.svg").size(px(13.)).flex_none().text_color(hex(t.accent)))
                     .child(div().when(last, |s| s.font_weight(gpui::FontWeight::BOLD)).child(SharedString::from(n)))
                     .on_click(cx.listener(move |this, _, _, cx| this.debug_start(Some(name.clone()), cx))),
             );
@@ -543,7 +543,7 @@ impl Workbench {
         for s in &d.sessions {
             body = body.child(
                 row(SharedString::from(format!("debug-session-{}", s.id)))
-                    .child(svg().path("icons/debug.svg").size(px(13.)).text_color(hex(t.muted)))
+                    .child(svg().path("icons/debug.svg").size(px(13.)).flex_none().text_color(hex(t.muted)))
                     .child(div().text_color(hex(t.fg)).child(SharedString::from(s.name.clone())))
                     .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(SharedString::from(s.state.to_uppercase()))),
             );
@@ -557,7 +557,7 @@ impl Workbench {
                         .cursor_pointer()
                         .when(focused, |r| r.bg(hex(t.selection)))
                         .child(div().text_color(hex(t.fg)).child(SharedString::from(f.name.clone())))
-                        .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(SharedString::from(format!("{file}:{}", f.line))))
+                        .child(div().text_size(px(11.)).text_color(hex(if focused { t.on_selection(t.muted) } else { t.muted })).child(SharedString::from(format!("{file}:{}", f.line))))
                         .on_click(cx.listener(move |this, _, _, cx| this.debug_focus_frame(sid, frame.clone(), cx))),
                 );
             }
@@ -613,7 +613,7 @@ impl Workbench {
                             let key = this.state.debug.breakpoints.set_enabled(&p1, line, !enabled);
                             this.breakpoints_changed(&key, cx);
                         })))
-                        .child(div().size(px(8.)).rounded_full().bg(hex(color)))
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(hex(color)))
                         .child(
                             div()
                                 .id(SharedString::from(format!("debug-bp-open-{k}")))
@@ -650,15 +650,18 @@ impl Workbench {
     }
 
     fn variable_row(&self, i: usize, r: VarRow, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let chevron: AnyElement = if r.reference > 0 {
-            svg().path(if r.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(hex(t.muted)).into_any_element()
+        let chevron = if r.reference > 0 {
+            div().debug_selector(|| format!("debug-var-arrow-{i}")).child(svg().path(if r.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(hex(t.muted)))
         } else {
-            div().w(px(12.)).into_any_element()
+            div()
         };
+        // a long value must not push the arrow out of the row
+        let chevron = chevron.w(px(12.)).flex_none();
         let (key, menu, set) = (r.key.clone(), r.clone(), r.clone());
         let leaf = r.reference == 0;
         let mut el = div()
             .id(SharedString::from(format!("debug-var-{i}")))
+            .debug_selector(|| format!("debug-var-{i}"))
             .h(px(22.))
             .pl(px(8. + 12. * r.depth as f32))
             .pr_2()
@@ -673,7 +676,7 @@ impl Workbench {
         if r.is_scope {
             el = el.child(div().font_weight(gpui::FontWeight::BOLD).child(SharedString::from(r.name)));
         } else {
-            el = el.child(div().text_color(hex(t.syntax.property)).child(SharedString::from(r.name))).child(div().text_color(hex(t.muted)).child(":")).child(div().text_color(hex(t.fg)).child(SharedString::from(r.value)));
+            el = el.child(div().flex_none().text_color(hex(t.syntax.property)).child(SharedString::from(r.name))).child(div().flex_none().text_color(hex(t.muted)).child(":")).child(div().flex_1().min_w_0().truncate().text_color(hex(t.fg)).child(SharedString::from(r.value)));
         }
         // the right button offers what can be done with a value; a double click changes a simple one
         let el = el.when(!menu.is_scope, |el| el.on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, _, _, cx| this.debug_value_menu(menu.clone(), cx))));
@@ -754,6 +757,10 @@ fn check(on: bool, t: &Theme) -> Div {
 fn close_button(id: SharedString, t: &Theme) -> Stateful<Div> {
     div().id(id).w(px(16.)).h(px(16.)).flex().flex_none().items_center().justify_center().rounded_sm().cursor_pointer().hover(|s| s.bg(hex(t.hover))).child(svg().path("icons/close.svg").size(px(11.)).text_color(hex(t.muted)))
 }
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "debug_view_tests.rs"]
+mod view_tests;
 
 #[cfg(test)]
 mod tests {

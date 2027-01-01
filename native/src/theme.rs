@@ -165,6 +165,26 @@ impl Theme {
         if self.dark { Self::light() } else { Self::dark() }
     }
 
+    /// `color` on a selected row, or the text colour where that could not be read on it.
+    pub fn on_selection(&self, color: u32) -> u32 {
+        [color, self.fg, 0xffffff].into_iter().find(|c| contrast(*c, self.selection) >= 4.5).unwrap_or(0x000000)
+    }
+
+    /// Something added.
+    pub fn green(&self) -> u32 {
+        if self.dark { 0x3fb950 } else { 0x1a7f37 }
+    }
+
+    /// Something changed.
+    pub fn amber(&self) -> u32 {
+        if self.dark { 0xd4a23a } else { 0x9a6700 }
+    }
+
+    /// Something removed.
+    pub fn red(&self) -> u32 {
+        if self.dark { 0xe5625c } else { 0xcf222e }
+    }
+
     pub fn by_name(name: &str) -> Self {
         if name.to_ascii_lowercase().contains("light") { Self::light() } else { Self::dark() }
     }
@@ -213,6 +233,19 @@ mod tests {
             assert!(contrast(t.muted, t.sidebar_bg) >= 3.0, "{}", t.name);
             for tok in TOKENS {
                 assert!(contrast(t.syntax.color(tok), t.bg) >= 3.0, "{} {tok:?}", t.name);
+            }
+        }
+    }
+
+    #[test]
+    fn labels_are_readable_on_rows_and_on_the_selected_row() {
+        let high_contrast = Theme { bg: 0x000000, fg: 0xffffff, selection: 0xf3f518, ..Theme::dark() };
+        for t in [Theme::dark(), Theme::light(), high_contrast] {
+            for c in [t.accent, t.muted, t.green(), t.amber(), t.red()] {
+                assert!(contrast(t.on_selection(c), t.selection) >= 4.5, "{} {c:06x}", t.name);
+            }
+            for c in [t.green(), t.amber(), t.red()] {
+                assert!(contrast(c, t.bg) >= 4.5 && contrast(c, t.sidebar_bg) >= 4.5, "{} {c:06x}", t.name);
             }
         }
     }

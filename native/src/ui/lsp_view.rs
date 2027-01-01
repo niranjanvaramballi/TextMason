@@ -366,7 +366,28 @@ impl Workbench {
                 }
                 let current = this.state.doc().filter(|d| d.id == id && this.state.focus == Focus::Editor);
                 this.lsp.completion = current.and_then(|d| Completion::with(id, &list, &json!(more), &d.doc.model, caret));
+                this.describe_chosen(cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Many servers give the signature of an item only when asked about it: ask for the chosen one.
+    fn describe_chosen(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.lsp.completion.as_ref().map(|c| c.doc) else { return };
+        if !self.ready_server(id).is_some_and(|s| s["capabilities"]["completionProvider"]["resolveProvider"] == true) {
+            return;
+        }
+        let Some((i, raw)) = self.lsp.completion.as_mut().and_then(Completion::undescribed) else { return };
+        let Some(answer) = self.lsp_request(id, "completionItem/resolve", raw.clone(), cx) else { return };
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(full)) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(c) = this.lsp.completion.as_mut().filter(|c| c.doc == id) {
+                    c.describe(i, &raw, &full);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -387,6 +408,7 @@ impl Workbench {
         let Some(id) = self.state.doc().map(|d| d.id).filter(|_| self.state.focus == Focus::Editor) else { return };
         if c.is_alphanumeric() || c == '_' {
             let open = self.refilter_completion();
+            self.describe_chosen(cx);
             if !open || self.lsp.completion.as_ref().is_some_and(|x| x.incomplete) {
                 self.show_completion(None, cx);
             }
@@ -432,6 +454,7 @@ impl Workbench {
             EditCmd::Escape => self.close_completion(),
             _ => return false,
         }
+        self.describe_chosen(cx);
         cx.notify();
         true
     }
@@ -646,12 +669,19 @@ impl Workbench {
         (b.top() >= l.bounds.top() - px(1.) && b.bottom() <= l.bounds.bottom() + l.line_height).then_some(b.origin)
     }
 
+    /// Top and bottom of the caret's line in the window.
+    pub(super) fn caret_line(&self) -> Option<(Pixels, Pixels)> {
+        let at = self.place_of(self.state.doc()?.doc.model.primary().head)?;
+        Some((at.y, at.y + self.layout.as_ref()?.line_height))
+    }
+
     fn completion_popup(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = self.lsp.completion.as_ref().filter(|c| self.state.doc().is_some_and(|d| d.id == c.doc) && self.state.focus == Focus::Editor)?;
         let at = self.place_of(c.word_start)?;
         let first = c.selected.saturating_sub(VISIBLE_ITEMS - 1);
         let rows = c.shown.iter().enumerate().skip(first).take(VISIBLE_ITEMS).map(|(k, &i)| {
             let it = &c.items[i];
+            let on = |x: u32| hex(if k == c.selected { t.on_selection(x) } else { x });
             div()
                 .id(("completion", k))
                 .debug_selector(|| format!("completion-{k}"))
@@ -663,9 +693,9 @@ impl Workbench {
                 .rounded_sm()
                 .when(k == c.selected, |s| s.bg(hex(t.selection)))
                 .hover(|s| s.bg(hex(t.hover)))
-                .child(div().w(px(70.)).flex_none().text_size(px(11.)).text_color(hex(t.accent)).child(it.kind))
-                .child(div().flex_none().child(it.label.clone()))
-                .child(div().flex_1().min_w_0().overflow_hidden().text_size(px(11.)).text_color(hex(t.muted)).child(it.detail.clone()))
+                .child(div().w(px(70.)).flex_none().text_size(px(11.)).text_color(on(t.accent)).child(it.kind))
+                .child(div().flex_none().flex().child(it.label.clone()).child(div().text_color(on(t.muted)).child(it.signature.clone())))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(on(t.muted)).child(it.detail.clone()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if let Some(c) = this.lsp.completion.as_mut() {

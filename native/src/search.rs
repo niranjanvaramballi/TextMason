@@ -25,19 +25,29 @@ pub struct Hit {
     pub offset: usize,
 }
 
+/// Characters shown in front of a match: all of them up to the first number, otherwise the last ones.
+const MAX_BEFORE: usize = 24;
+const KEPT_BEFORE: usize = 16;
+
 impl Hit {
     fn parse(v: &Value) -> Option<Hit> {
         let n = |k: &str| v[k].as_u64().map(|x| x as usize);
         Some(Hit { line: n("line")?, column: n("column")?, length: n("length").unwrap_or(0), text: v["text"].as_str()?.to_string(), offset: n("offsetInText").unwrap_or(0) })
     }
 
-    /// The line split around the match (before, match, after), leading whitespace trimmed for display.
+    /// The line split around the match (before, match, after) for display: without leading whitespace, and beginning
+    /// near the match so that it is in sight in a narrow side bar.
     pub fn parts(&self) -> (String, String, String) {
         let units: Vec<u16> = self.text.encode_utf16().collect();
         let a = self.offset.min(units.len());
         let b = (self.offset + self.length).min(units.len());
         let s = |r: &[u16]| String::from_utf16_lossy(r);
-        (s(&units[..a]).trim_start().to_string(), s(&units[a..b]), s(&units[b..]))
+        let mut before = s(&units[..a]).trim_start().to_string();
+        let n = before.chars().count();
+        if n > MAX_BEFORE {
+            before = std::iter::once('…').chain(before.chars().skip(n - KEPT_BEFORE)).collect();
+        }
+        (before, s(&units[a..b]), s(&units[b..]))
     }
 }
 
@@ -299,6 +309,8 @@ mod tests {
         assert_eq!(h.parts(), ("😀x ".into(), "ab".into(), " y".into()));
         let past = Hit { line: 1, column: 1, length: 9, text: "ab".into(), offset: 1 };
         assert_eq!(past.parts(), ("a".into(), "b".into(), "".into()));
+        let far = Hit { line: 1, column: 31, length: 3, text: format!("  {}0123456789abcdefhit!", "x".repeat(30)), offset: 48 };
+        assert_eq!(far.parts(), ("…0123456789abcdef".into(), "hit".into(), "!".into()));
         assert_eq!(Hit::parse(&json!({"line": 1})), None);
         assert_eq!(Hit::parse(&json!({"line": 2, "column": 1, "text": "x"})), Some(Hit { line: 2, column: 1, length: 0, text: "x".into(), offset: 0 }));
     }

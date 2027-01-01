@@ -403,7 +403,7 @@ impl Workbench {
                         .when(i == p.selected, |d| d.bg(hex(theme.selection)))
                         .hover(|s| s.bg(hex(theme.hover)))
                         .child(div().flex_none().child(format!("{}:{}", file_name(&at.path), at.line + 1)))
-                        .child(div().text_size(px(11.)).text_color(hex(theme.muted)).child(at.path.parent().map(|d| w.relative_name(d)).unwrap_or_default()))
+                        .child(div().text_size(px(11.)).text_color(hex(if i == p.selected { theme.on_selection(theme.muted) } else { theme.muted })).child(at.path.parent().map(|d| w.relative_name(d)).unwrap_or_default()))
                         .on_click(cx.listener(move |w, e: &ClickEvent, _, cx| {
                             w.select_peek(i, cx);
                             if e.click_count() > 1 {

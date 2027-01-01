@@ -207,12 +207,13 @@ impl Render for GraphPane {
             (range.start.min(p.commits.len())..range.end.min(p.commits.len()))
                 .map(|i| {
                     let c = &p.commits[i];
+                    let on = |c: u32| hex(if i == p.selected { t.on_selection(c) } else { c });
                     let label = |r: &String| {
                         let (text, color) = match r.strip_prefix("tag:") {
-                            Some(tag) => (format!("⚑ {}", tag.trim()), 0xe6c25a),
-                            None => (r.clone(), if r.starts_with("HEAD") { t.accent } else { 0x6fc28b }),
+                            Some(tag) => (format!("⚑ {}", tag.trim()), t.amber()),
+                            None => (r.clone(), if r.starts_with("HEAD") { t.accent } else { t.green() }),
                         };
-                        div().flex_none().px_1().rounded_sm().border_1().border_color(hex(color)).text_size(px(11.)).text_color(hex(color)).child(text)
+                        div().flex_none().px_1().rounded_sm().border_1().border_color(on(color)).text_size(px(11.)).text_color(on(color)).child(text)
                     };
                     div()
                         .id(("commit", i))
@@ -230,9 +231,9 @@ impl Render for GraphPane {
                         .child(lanes(c, p.width))
                         .children(c.refs.iter().map(label))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(c.subject.clone()))
-                        .child(div().flex_none().text_size(px(11.)).text_color(hex(t.muted)).child(c.author.clone()))
-                        .child(div().flex_none().text_size(px(11.)).text_color(hex(t.muted)).child(c.date.clone()))
-                        .child(div().flex_none().font(mono_font()).text_size(px(11.)).text_color(hex(t.muted)).child(c.short.clone()))
+                        .child(div().flex_none().text_size(px(11.)).text_color(on(t.muted)).child(c.author.clone()))
+                        .child(div().flex_none().text_size(px(11.)).text_color(on(t.muted)).child(c.date.clone()))
+                        .child(div().flex_none().font(mono_font()).text_size(px(11.)).text_color(on(t.muted)).child(c.short.clone()))
                         .on_click(cx.listener(move |p, _, _, cx| p.show(i, cx)))
                         .on_mouse_down(MouseButton::Right, cx.listener(move |p, _, _, cx| p.menu(i, cx)))
                 })

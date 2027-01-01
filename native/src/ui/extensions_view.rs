@@ -123,13 +123,10 @@ impl Workbench {
 
     /// Install a local folder or .zip file.
     pub fn ext_install_from_disk(&mut self, folder: bool, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: Some("Choose Extension".into()) });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
-            let _ = this.update(cx, |this, cx| this.ext_install("ext:inspect", path.to_string_lossy().into_owned(), cx));
-        })
-        .detach();
+        self.flow(cx, move |f| async move {
+            let path = f.choose_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: Some("Choose Extension".into()) }).await?.into_iter().next()?;
+            f.update(|w, cx| w.ext_install("ext:inspect", path.to_string_lossy().into_owned(), cx))
+        });
     }
 
     fn ext_install(&mut self, stage: &'static str, what: String, cx: &mut Context<Self>) {
@@ -311,6 +308,7 @@ impl Workbench {
         el = el.child(
             div()
                 .px_3()
+                .pt_1()
                 .pb_2()
                 .flex()
                 .flex_col()

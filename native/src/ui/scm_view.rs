@@ -230,8 +230,15 @@ impl ScmPanel {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose Git".into()) });
         let svc = self.services.clone();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
+            let path = match rx.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Err(e)) => match this.read_with(cx, |s, _| s.workbench.clone()) {
+                    Ok(wb) => super::flow::Flow::new(wb, cx).typed_path(&format!("{e:#}"), "Git program", "").await,
+                    Err(_) => None,
+                },
+                _ => None,
+            };
+            let Some(path) = path else { return };
             let p = path.to_string_lossy().into_owned();
             let r = svc.call("git:locate", vec![json!(p)]).await;
             let saved = match r {
@@ -268,10 +275,10 @@ impl ScmPanel {
         let selected = self.model.selected.as_ref().is_some_and(|(g, p)| *g == group && *p == f.path);
         let path = f.path.clone();
         let code_color = match f.code {
-            'A' | 'U' => 0x3fb950,
-            'D' => 0xd2453f,
+            'A' | 'U' => t.green(),
+            'D' => t.red(),
             '!' => t.error,
-            _ => 0xd4a23a,
+            _ => t.amber(),
         };
         let act = |id: &'static str, label: &'static str| {
             div().id((id, ix)).w(px(18.)).h(px(18.)).flex().items_center().justify_center().rounded_sm().text_color(hex(t.muted)).hover(|s| s.bg(hex(t.hover))).child(label)

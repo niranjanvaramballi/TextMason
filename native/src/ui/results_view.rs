@@ -106,6 +106,7 @@ impl Workbench {
                         .id(("result", i))
                         .debug_selector(|| format!("result-{i}"))
                         .h(px(18.))
+                        .w_full()
                         .px_2()
                         .whitespace_nowrap()
                         .font(mono_font())

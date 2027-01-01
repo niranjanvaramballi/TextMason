@@ -81,6 +81,8 @@ impl Render for Question {
             .border_color(hex(t.border))
             .bg(hex(t.sidebar_bg))
             .text_color(hex(t.fg))
+            // the question is not drawn inside the workbench, which sets the font for everything else
+            .font_family(super::panes::ui_font(cx))
             .text_size(px(13.))
             .child(div().w_full().text_size(px(15.)).child(self.message.clone()))
             .children(self.detail.clone().map(|d| div().w_full().text_color(hex(t.muted)).child(d)))

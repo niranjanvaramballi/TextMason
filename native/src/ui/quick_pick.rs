@@ -9,11 +9,13 @@ use crate::workspace;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use gpui::prelude::*;
-use gpui::{div, px, Context, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task, Window};
+use gpui::{div, px, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Subscription, Task, Window};
 use serde_json::Value;
 use std::rc::Rc;
 
 const VISIBLE: usize = 14;
+/// Where the list usually is, below the title bar.
+const TOP: f32 = 48.;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickItem {
@@ -41,6 +43,8 @@ struct Open {
     selected: usize,
     source: Option<Source>,
     loading: Option<Task<()>>,
+    /// Top and bottom of the line of text the question is about.
+    about: Option<(Pixels, Pixels)>,
     reply: oneshot::Sender<Option<PickItem>>,
 }
 
@@ -66,11 +70,23 @@ pub fn filter(items: &[PickItem], query: &str) -> Vec<usize> {
     out
 }
 
+/// The top of a list of `items` that leaves the line `about` uncovered: below the line when the usual place would
+/// hide it and there is room in the window.
+fn top_for(about: Option<(Pixels, Pixels)>, items: usize, window: Pixels) -> Pixels {
+    // the field, the rows with their gaps, and the padding
+    let height = px(46. + 28. * items.clamp(1, VISIBLE) as f32);
+    match about {
+        Some((top, bottom)) if bottom > px(TOP) && top < px(TOP) + height && bottom + px(4.) + height <= window => bottom + px(4.),
+        _ => px(TOP),
+    }
+}
+
 impl QuickPick {
     pub fn new(workbench_focus: FocusHandle, theme: Theme, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| {
             let mut f = TextField::new(None, theme, cx);
             f.cols = 76;
+            f.mono = false;
             f
         });
         let events = cx.subscribe(&field, |p: &mut Self, _, e: &FieldEvent, cx| match e {
@@ -104,6 +120,13 @@ impl QuickPick {
         self.show(placeholder, items, None, cx)
     }
 
+    /// Keep the line between these two heights of the window in sight while the list is open.
+    pub fn keep_visible(&mut self, about: Option<(Pixels, Pixels)>) {
+        if let Some(o) = self.open.as_mut() {
+            o.about = about;
+        }
+    }
+
     /// A list that `source` fills for the typed text.
     pub fn ask_live(&mut self, placeholder: String, source: Source, cx: &mut Context<Self>) -> oneshot::Receiver<Option<PickItem>> {
         let rx = self.show(placeholder, vec![], Some(source), cx);
@@ -114,7 +137,7 @@ impl QuickPick {
     fn show(&mut self, placeholder: String, items: Vec<PickItem>, source: Option<Source>, cx: &mut Context<Self>) -> oneshot::Receiver<Option<PickItem>> {
         let (reply, rx) = oneshot::channel();
         // a second question replaces the first, whose flow ends as if it had been cancelled
-        self.open = Some(Open { shown: (0..items.len()).collect(), items, selected: 0, source, loading: None, reply });
+        self.open = Some(Open { shown: (0..items.len()).collect(), items, selected: 0, source, loading: None, about: None, reply });
         self.field.update(cx, |f, cx| {
             f.placeholder = placeholder.into();
             f.set_text("", cx);
@@ -204,7 +227,7 @@ impl Render for QuickPick {
                 .when(k == o.selected, |d| d.bg(hex(t.selection)))
                 .hover(|d| d.bg(hex(t.hover)))
                 .child(div().flex_none().child(it.label.clone()))
-                .child(div().flex_1().min_w_0().overflow_hidden().text_size(px(11.)).text_color(hex(t.muted)).child(it.detail.clone()))
+                .child(div().flex_1().min_w_0().overflow_hidden().text_size(px(11.)).text_color(hex(if k == o.selected { t.on_selection(t.muted) } else { t.muted })).child(it.detail.clone()))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     if let Some(o) = p.open.as_mut() {
                         o.selected = k;
@@ -216,7 +239,7 @@ impl Render for QuickPick {
         let panel = div()
             .id("quick-pick")
             .w(px(640.))
-            .mt(px(48.))
+            .mt(top_for(o.about, o.items.len(), window.viewport_size().height))
             .p_2()
             .flex()
             .flex_col()
@@ -257,6 +280,16 @@ impl Render for QuickPick {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_it_is_about_stays_in_sight() {
+        let line = |y: f32| Some((px(y), px(y + 20.)));
+        assert_eq!(top_for(None, 5, px(800.)), px(TOP));
+        assert_eq!(top_for(line(100.), 5, px(800.)), px(124.), "below the line");
+        assert_eq!(top_for(line(600.), 5, px(800.)), px(TOP), "not in the way");
+        assert_eq!(top_for(line(100.), 5, px(250.)), px(TOP), "no room below");
+        assert_eq!(top_for(line(300.), 500, px(800.)), px(324.), "a long list shows some of its rows only");
+    }
 
     #[test]
     fn labels_match_before_details() {

@@ -1,7 +1,7 @@
 //! Language server answers beyond completion and problems: workspace edits, symbols, signature help, code actions and
 //! hover text as Markdown. Reading them is plain Rust; [`crate::ui::lsp_actions`] asks the servers and shows them.
 use crate::markdown::{self, Block};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::ops::Range;
 
 const SYMBOL_KINDS: [&str; 26] = [
@@ -139,8 +139,24 @@ pub fn ranges_touch(a: &Value, b: &Value) -> bool {
     at(&a["start"]) <= at(&b["end"]) && at(&b["start"]) <= at(&a["end"])
 }
 
+/// The question `workspace/executeCommand` for a Command; one without arguments must not say null.
+pub fn command_params(command: &Value) -> Value {
+    let mut p = json!({ "command": command["command"] });
+    if command["arguments"].is_array() {
+        p["arguments"] = command["arguments"].clone();
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_without_arguments_leaves_them_out() {
+        assert_eq!(command_params(&json!({ "title": "x", "command": "a" })), json!({ "command": "a" }));
+        assert_eq!(command_params(&json!({ "command": "a", "arguments": null })), json!({ "command": "a" }));
+        assert_eq!(command_params(&json!({ "command": "a", "arguments": [1] })), json!({ "command": "a", "arguments": [1] }));
+    }
+
     use super::*;
     use serde_json::json;
 

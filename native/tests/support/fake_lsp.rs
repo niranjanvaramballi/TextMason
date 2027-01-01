@@ -69,6 +69,15 @@ fn publish(uri: &str, version: &Value, text: &str) {
     send(json!({ "method": "textDocument/publishDiagnostics", "params": { "uri": uri, "version": version, "diagnostics": list } }));
 }
 
+fn has_null(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Array(l) => l.iter().any(has_null),
+        Value::Object(o) => o.values().any(has_null),
+        _ => false,
+    }
+}
+
 fn main() {
     let log = std::env::args().nth(1).expect("log file");
     let mut log = std::fs::OpenOptions::new().create(true).append(true).open(log).expect("log file opens");
@@ -86,6 +95,15 @@ fn main() {
             "" => writeln!(log, "answer {}", m["result"]),
             _ => writeln!(log, "{method}"),
         };
+        // as strict as some real servers are: null is not the same as leaving a field out
+        if method != "codeAction/resolve" && has_null(p) {
+            let _ = writeln!(log, "null in {method}");
+        }
+        let asks = ["hover", "documentHighlight", "signatureHelp", "completion"].iter().any(|m| method == format!("textDocument/{m}"));
+        if asks && text.contains("reject") {
+            send(json!({ "id": m["id"], "error": { "code": -32602, "message": "InvalidParams: json: no" } }));
+            continue;
+        }
         match method.as_str() {
             "initialize" => reply(json!({ "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 2, "save": true }, "hoverProvider": true, "definitionProvider": true,

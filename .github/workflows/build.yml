@@ -1,6 +1,5 @@
-# Builds TextMason (Tauri) on Windows, macOS and Linux, runs the UI acceptance suite on real Windows, macOS and Linux
-# machines, enforces the 50 MB installer limit, and on a version tag attaches the installers to a GitHub Release. Signing runs only when the signing secrets exist; without them the
-# installers are built unsigned (the README explains the first-run prompts).
+# Tests, packages, tries every installer on a machine of its system (upgrade over 0.3.0, start, remove), and keeps the
+# newest installers in releases/<version>/. A `v*` tag also makes a GitHub Release.
 name: build
 on:
   push:
@@ -9,30 +8,12 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  # the last commit with all installers of 0.3.0, the last version of the Tauri app; upgrades are tried from these
+  OLD_COMMIT: 12d98bc018456d8b37273c9f4c673eb70d08bc08
 jobs:
   test:
-    timeout-minutes: 40 # a hung test must not hold a build for six hours
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Linux system libraries
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev xdg-utils
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      # the app crate embeds the built UI at compile time, so it must exist before cargo builds it
-      - run: npm ci
-      - run: npm test
-      - run: npm run license-check
-      - run: npm run build:web
-      # the native GPUI app has its own (non-gating) job below with the system libraries it needs
-      - run: cargo test --workspace --exclude textmason-native
-  # Native app (GPUI, no web view), built in parallel with the Tauri app: phase 1 builds and runs its unit and headless
-  # UI tests on all three systems. Not a gate and not packaged until it reaches feature parity with the Tauri app.
-  native:
-    continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -43,121 +24,65 @@ jobs:
       # GPUI tracks the newest stable Rust
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { key: native }
-      - name: Linux system libraries (X11, Wayland, Vulkan loader, fonts)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 libfontconfig-dev libfreetype-dev
-      - run: cargo test -p textmason-native --features test-support
-      - run: cargo build --release -p textmason-native
-      - name: Release binary size
-        shell: bash
-        run: ls -l target/release/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: textmason-native-${{ matrix.os }}
-          path: target/release/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }}
-          if-no-files-found: warn
-  # UI acceptance suite (test/uat, ~140 steps) against a test build: cargo feature `uat` plus the unprotected UI, which keep
-  # the test hooks. Release builds below enable neither, and the package job checks the shipped binary for the driver.
-  # Windows and Linux are tested, packaged and published apart from macOS: GitHub is often short of Mac machines, and
-  # that must not hold the others back. Each system's own app tests still gate its installers.
-  uat:
-    needs: test
-    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
-    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps: &uat-steps
-      - uses: actions/checkout@v4
+      # the extension host runs on Node
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { key: uat }
-      - name: Linux system libraries and a virtual display
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev xdg-utils xvfb imagemagick
-      # the suite drives the real TypeScript language server and the debugpy adapter
       - name: Language server and debug adapter
         shell: bash
         run: |
           npm install -g typescript@5 typescript-language-server
           python -m pip install debugpy
-          # the debugger starts Python through the py launcher on Windows, which may pick a newer Python than setup-python's
-          if command -v py >/dev/null 2>&1; then py -m pip install debugpy; fi
-      - run: npm ci
-      - run: node scripts/build-web.mjs --no-protect
-      - run: cargo test -p textmason --features uat
-      # optimised like the shipped app: a debug build's large async frames overflow the 2 MB worker stacks in long Git flows
-      - run: cargo build --release -p textmason --features uat,tauri/custom-protocol
-      - name: The test build contains the driver (proves the release check below can see it)
+          if [ "$RUNNER_OS" = Windows ]; then py -m pip install debugpy; else python3 -m pip install debugpy; fi
+      - name: Linux system libraries (X11, Wayland, Vulkan, fonts)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers libfontconfig-dev libfreetype-dev xvfb
+      - run: cargo build --release -p textmason-native
+      - name: Tests, none may skip
         shell: bash
-        run: node scripts/no-test-hooks.mjs target/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }} --expect-hooks
-      - name: Run the UAT suite
+        env: { TEXTMASON_REQUIRE_TOOLS: '1' }
+        run: |
+          export TEXTMASON_APP="$PWD/target/release/textmason-native"
+          if [ "$RUNNER_OS" = Windows ]; then TEXTMASON_APP="$(cygpath -w "$TEXTMASON_APP.exe")"; fi
+          t="cargo test --workspace --features textmason-native/test-support --no-fail-fast"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1400x900x24" $t; else $t; fi
+      - name: Extension host, which is JavaScript like the extensions it runs
+        shell: bash
+        run: node --test crates/tm-ext/host/test/*.test.mjs
+      - run: cargo test --manifest-path xtask/Cargo.toml
+      - name: Third-party notices are up to date, licences are allowed
+        if: runner.os == 'Linux'
+        run: cargo xtask notices --check
+      - name: The release check recognises a test build
         shell: bash
         run: |
-          git config --global user.name "TextMason CI"; git config --global user.email "ci@textmason.invalid"
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a -s "-screen 0 1400x900x24" node test/uat/launch-tauri.mjs target/release/textmason
-          else
-            node test/uat/launch-tauri.mjs target/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }}
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: uat-results-${{ matrix.os }}
-          path: |
-            reports/uat-tauri.json
-            reports/uat-progress.log
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: uat-screenshots-${{ matrix.os }}
-          path: reports/uat-shots
-          if-no-files-found: ignore
-  uat-mac:
-    needs: test
-    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
-    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        os: [macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps: *uat-steps
+          cargo build -p textmason-native --features test-support
+          cargo xtask check target/debug/textmason-native${{ runner.os == 'Windows' && '.exe' || '' }} --expect-hooks
   package:
-    needs: [test, uat]
+    needs: test
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'nsis,msi' }
-          # the oldest supported Ubuntu: the package needs at least the C library of the system it was built on
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'deb,rpm' }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          # the oldest supported Ubuntu: the packages need at least the C library of the system they were built on
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
     runs-on: ${{ matrix.os }}
     steps: &package-steps
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: '${{ matrix.target }}' }
       - uses: Swatinem/rust-cache@v2
-        with: { key: '${{ matrix.os }}' }
+        with: { key: 'package-${{ matrix.target }}' }
       - name: Linux system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev xdg-utils
-      - run: npm ci
-      - run: npm run build:web
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
       # Signing only when the secrets exist: an empty APPLE_CERTIFICATE makes the bundler try (and fail) to import it.
+      # Without them xtask signs ad hoc.
       - name: Signing settings
-        shell: bash
+        if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -169,57 +94,220 @@ jobs:
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ -n "${!v}" ]; then { echo "$v<<__END__"; echo "${!v}"; echo "__END__"; } >> "$GITHUB_ENV"; fi
           done
-          # without a certificate, sign ad hoc: macOS calls a downloaded app with no signature "damaged" instead of
-          # offering Open Anyway
-          if [ "$RUNNER_OS" = macOS ] && [ -z "$APPLE_SIGNING_IDENTITY" ]; then echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"; fi
-      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - name: The Mac app has a valid signature
+      # builds, looks for test code, build paths and a missing C++ runtime in the program, packages, checks the sizes
+      - run: cargo xtask package --target ${{ matrix.target }}
+      - name: The installers of 0.3.0, and names for the steps below
+        shell: bash
+        run: |
+          v=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "BUNDLE=target/${{ matrix.target }}/package/bundle" >> "$GITHUB_ENV"
+          git fetch -q --depth 1 origin "$OLD_COMMIT"
+          case "${{ matrix.target }}" in
+            *windows*) files="TextMason_0.3.0_x64-setup.exe TextMason_0.3.0_x64_en-US.msi" ;;
+            aarch64-apple*) files="TextMason_0.3.0_aarch64.dmg" ;;
+            x86_64-apple*) files="TextMason_0.3.0_x64.dmg" ;;
+            *) files="TextMason_0.3.0_amd64.deb TextMason-0.3.0-1.x86_64.rpm" ;;
+          esac
+          mkdir -p old
+          for f in $files; do git show "$OLD_COMMIT:releases/0.3.0/$f" > "old/$f"; done
+
+      # ------------------------------------------------------------------ Windows
+      - name: Windows helpers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @'
+          $ErrorActionPreference = 'Stop'
+          function Assert($ok, $what) { if (-not $ok) { throw "FAILED: $what" } else { "ok   $what" } }
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -Wait -PassThru
+            Assert ($p.ExitCode -eq 0) "$file $arguments (exit code $($p.ExitCode))"
+          }
+          # every installed copy, for this user and for all users
+          function Installed {
+            $keys = 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node' | ForEach-Object { "$_\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+            @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'TextMason' })
+          }
+          function AssertOnly($version) {
+            $all = Installed
+            Assert ($all.Count -eq 1 -and $all[0].DisplayVersion -eq $version) "one TextMason is installed, version $version"
+          }
+          # the program opens its window and keeps running
+          function AssertStarts($exe) {
+            $p = Start-Process $exe -PassThru
+            foreach ($i in 1..60) { Start-Sleep 1; $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne 0) { break } }
+            Assert (-not $p.HasExited -and $p.MainWindowHandle -ne 0) "$exe shows its window"
+            Start-Sleep 5; $p.Refresh()
+            Assert (-not $p.HasExited) "$exe keeps running"
+            [void]$p.CloseMainWindow()
+            if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "FAILED: $exe did not close" }
+          }
+          '@ | Set-Content helpers.ps1
+      - name: The program has its icon, version and manifest, and no console window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . ./helpers.ps1
+          $exe = (Resolve-Path "target/${{ matrix.target }}/package/textmason.exe").Path
+          $info = (Get-Item $exe).VersionInfo
+          Assert ($info.ProductName -eq 'TextMason' -and $info.ProductVersion -eq $env:VERSION) "version details: $($info.ProductName) $($info.ProductVersion)"
+          Add-Type -AssemblyName System.Drawing
+          Assert ([System.Drawing.Icon]::ExtractAssociatedIcon($exe).Width -gt 0) 'icon'
+          $b = [IO.File]::ReadAllBytes($exe)
+          Assert ([BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3c) + 0x5c) -eq 2) 'a window program (no console)'
+          $text = [Text.Encoding]::ASCII.GetString($b)
+          Assert ($text.Contains('PerMonitorV2') -and $text.Contains('Microsoft.Windows.Common-Controls')) 'manifest'
+      - name: Setup program - install over 0.3.0, start, remove
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . ./helpers.ps1
+          Run (Resolve-Path old/TextMason_0.3.0_x64-setup.exe).Path '/S'
+          AssertOnly '0.3.0'
+          $dir = "$env:LOCALAPPDATA\TextMason"
+          $data = "$env:APPDATA\com.textmason.app"
+          New-Item -ItemType Directory -Force "$data\User" | Out-Null
+          '{ "$version": 1, "editor.fontSize": 17 }' | Set-Content "$data\User\settings.json"
+          Run (Resolve-Path "$env:BUNDLE/nsis/TextMason_$($env:VERSION)_x64-setup.exe").Path '/S'
+          AssertOnly $env:VERSION
+          Assert ((Get-Item "$dir\textmason.exe").VersionInfo.ProductVersion -eq $env:VERSION) 'the program was replaced in its folder'
+          $links = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter TextMason.lnk)
+          Assert ($links.Count -eq 1) 'one Start menu entry'
+          AssertStarts "$dir\textmason.exe"
+          Assert ((Get-Content -Raw "$data\User\settings.json" | ConvertFrom-Json).'editor.fontSize' -eq 17) 'settings were kept'
+          Run "$dir\uninstall.exe" '/S'
+          foreach ($i in 1..30) { if (-not (Test-Path "$dir\textmason.exe")) { break }; Start-Sleep 1 } # it goes on in a copy of itself
+          Assert ((Installed).Count -eq 0 -and -not (Test-Path "$dir\textmason.exe")) 'removed'
+          Assert (Test-Path "$data\User\settings.json") 'removing keeps the settings'
+      - name: MSI - install over 0.3.0, start, remove
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . ./helpers.ps1
+          $new = (Resolve-Path "$env:BUNDLE/msi/TextMason_$($env:VERSION)_x64_en-US.msi").Path
+          # both installers go to the folder of the last installation; the setup program tried above left its own there
+          Remove-Item -Recurse 'HKCU:\Software\TextMason\TextMason' -ErrorAction SilentlyContinue
+          Run msiexec "/i `"$((Resolve-Path old/TextMason_0.3.0_x64_en-US.msi).Path)`" /qn"
+          AssertOnly '0.3.0'
+          Run msiexec "/i `"$new`" /qn"
+          AssertOnly $env:VERSION
+          $exe = "$env:ProgramFiles\TextMason\textmason.exe"
+          $dir = (Get-ItemProperty 'HKCU:\Software\TextMason\TextMason').InstallDir
+          Assert ((Join-Path $dir 'textmason.exe') -eq $exe) "installed in the usual folder: $dir"
+          Assert ((Get-Item $exe).VersionInfo.ProductVersion -eq $env:VERSION) 'the program was replaced in its folder'
+          AssertStarts $exe
+          Run msiexec "/x `"$new`" /qn"
+          Assert ((Installed).Count -eq 0 -and -not (Test-Path $exe)) 'removed'
+      - name: Portable version keeps its settings beside the program
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . ./helpers.ps1
+          Remove-Item -Recurse -Force "$env:APPDATA\com.textmason.app" -ErrorAction SilentlyContinue
+          Expand-Archive "$env:BUNDLE/portable/TextMason_$($env:VERSION)_x64-portable.zip" portable-test
+          AssertStarts (Resolve-Path portable-test/textmason.exe).Path
+          Assert (Test-Path portable-test/data) 'settings are in the data folder'
+          Assert (-not (Test-Path "$env:APPDATA\com.textmason.app")) 'nothing is written to the user profile'
+
+      # ------------------------------------------------------------------ macOS
+      - name: Disk image - signature, replace 0.3.0, start
         if: runner.os == 'macOS'
         run: |
-          d=$(ls target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
-          m=$(mktemp -d)
-          yes | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$m" "$d" > /dev/null # answers the licence question
+          mount_dmg() { # answers the licence question
+            m=$(mktemp -d)
+            yes | PAGER=cat hdiutil attach -nobrowse -readonly -mountpoint "$m" "$1" > /dev/null
+            echo "$m"
+          }
+          plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist"; }
+          app=/Applications/TextMason.app
+          m=$(mount_dmg old/*.dmg); cp -R "$m/TextMason.app" /Applications/; hdiutil detach "$m"
+          old_id=$(plist $app CFBundleIdentifier)
+          m=$(mount_dmg "$BUNDLE"/dmg/*.dmg)
+          # without a valid signature macOS calls a downloaded app "damaged" instead of offering Open Anyway
           codesign --verify --deep --strict --verbose=2 "$m/TextMason.app"
-          hdiutil detach "$m"
-      - name: The Linux package runs on Ubuntu 22.04 and later
+          codesign -dv "$m/TextMason.app"
+          rm -rf $app; cp -R "$m/TextMason.app" /Applications/; hdiutil detach "$m"
+          test "$(plist $app CFBundleIdentifier)" = "$old_id"
+          test "$(plist $app CFBundleShortVersionString)" = "$VERSION"
+          test "$(plist $app CFBundleExecutable)" = textmason
+          lipo -archs $app/Contents/MacOS/textmason
+          data="$HOME/Library/Application Support/com.textmason.app"
+          mkdir -p "$data/User"; echo '{ "$version": 1, "editor.fontSize": 17 }' > "$data/User/settings.json"
+          open $app
+          sleep 20
+          pgrep -x textmason
+          screencapture -x mac.png || true
+          osascript -e 'quit app "TextMason"' || pkill -x textmason
+          grep -q 17 "$data/User/settings.json"
+          rm -rf $app
+
+      # ------------------------------------------------------------------ Linux
+      - name: Debian package - install over 0.3.0, start, remove
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y ./target/${{ matrix.target }}/release/bundle/deb/*.deb
+          sudo apt-get install -y xvfb xdotool imagemagick ./old/TextMason_0.3.0_amd64.deb
+          sudo apt-get install -y ./"$BUNDLE"/deb/*.deb
+          test "$(dpkg-query -W -f '${Version}' text-mason)" = "$VERSION"
           ! ldd /usr/bin/textmason | grep "not found"
-      - name: The release executable contains no test driver
-        shell: bash
-        run: node scripts/no-test-hooks.mjs target/${{ matrix.target }}/release/textmason${{ runner.os == 'Windows' && '.exe' || '' }}
-      # Portable Windows version: textmason.exe + `portable` marker (settings in a data folder beside it) + README.txt
-      - name: Portable zip
-        if: runner.os == 'Windows'
-        shell: bash
+          mkdir -p ~/.local/share/com.textmason.app/User
+          echo '{ "$version": 1, "editor.fontSize": 17 }' > ~/.local/share/com.textmason.app/User/settings.json
+          Xvfb :99 -screen 0 1400x900x24 & export DISPLAY=:99
+          sleep 2; textmason "$PWD/README.md" & app=$!
+          timeout 60 xdotool search --sync --onlyvisible --class textmason
+          sleep 5; import -window root linux.png
+          kill -0 $app; kill $app
+          sudo apt-get remove -y text-mason
+          ! test -e /usr/bin/textmason
+          grep -q 17 ~/.local/share/com.textmason.app/User/settings.json
+      - name: RPM package - install over 0.3.0 on Fedora, remove
+        if: runner.os == 'Linux'
         run: |
-          v=$(node -p "require('./package.json').version")
-          node scripts/portable-zip.mjs target/${{ matrix.target }}/release/textmason.exe target/${{ matrix.target }}/release/bundle/portable/TextMason_${v}_x64-portable.zip
-      - name: Every installer under 50 MB
-        shell: bash
-        run: node scripts/size-check.mjs target/${{ matrix.target }}/release/bundle
+          docker run --rm -v "$PWD:/w:ro" fedora:latest sh -ec '
+            dnf install -y /w/old/*.rpm
+            dnf install -y /w/'"$BUNDLE"'/rpm/*.rpm
+            rpm -q text-mason
+            ! ldd /usr/bin/textmason | grep "not found"
+            dnf remove -y text-mason
+            ! test -e /usr/bin/textmason'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.target }}
+          path: '*.png'
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.target }}
+          if-no-files-found: error
           path: |
-            target/${{ matrix.target }}/release/bundle/**/*.exe
-            target/${{ matrix.target }}/release/bundle/**/*.msi
-            target/${{ matrix.target }}/release/bundle/**/*.dmg
-            target/${{ matrix.target }}/release/bundle/**/*.rpm
-            target/${{ matrix.target }}/release/bundle/**/*.deb
-            target/${{ matrix.target }}/release/bundle/portable/*.zip
+            target/${{ matrix.target }}/package/bundle/nsis/*.exe
+            target/${{ matrix.target }}/package/bundle/msi/*.msi
+            target/${{ matrix.target }}/package/bundle/portable/*.zip
+            target/${{ matrix.target }}/package/bundle/dmg/*.dmg
+            target/${{ matrix.target }}/package/bundle/deb/*.deb
+            target/${{ matrix.target }}/package/bundle/rpm/*.rpm
+  # GitHub is often short of Mac machines; that must not hold back the other systems, or one kind of Mac the other
   package-mac:
-    needs: [test, uat-mac]
+    needs: test
+    timeout-minutes: 90
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, target: aarch64-apple-darwin, bundles: 'dmg' }
+          - { os: macos-latest, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps: *package-steps
-  # Keeps only the newest installers in the repository's releases/ folder (older ones stay in git history). An artifact
-  # exists only once every check in its packaging job has passed.
+  package-mac-intel:
+    needs: test
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps: *package-steps
+  # Keeps only the newest installers in releases/ (older ones stay in Git history). An artifact exists only once every
+  # check in its packaging job has passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: package
@@ -228,15 +316,18 @@ jobs:
       contents: write
     steps: &publish-steps
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: publish, workspaces: xtask }
       - uses: actions/download-artifact@v4
-        with: { path: installers, pattern: 'installers-*', merge-multiple: true } # not the native test builds or UAT reports
+        with: { path: installers, pattern: 'installers-*', merge-multiple: true }
       - name: Commit the installers
         run: |
           git config user.name "TextMason CI"; git config user.email "ci@textmason.invalid"
           # start again from the newest main if another push gets in first
           for attempt in 1 2 3 4 5; do
             git fetch -q origin main && git reset -q --hard origin/main
-            scripts/publish-installers.sh installers
+            cargo xtask publish installers
             if git diff --cached --quiet; then echo "no change"; exit 0; fi
             git commit -q -m "Installers from ${GITHUB_SHA::7} [skip ci]"
             if git push -q origin HEAD:main; then git show --stat --format=%s HEAD; exit 0; fi
@@ -249,25 +340,6 @@ jobs:
     permissions:
       contents: write
     steps: *publish-steps
-  # Intel Macs get their own machines, so a shortage of one kind doesn't hold back the other
-  uat-mac-intel:
-    needs: test
-    # commits to the native app that is not shipped yet need no new installers (the later jobs are skipped with this one)
-    if: startsWith(github.ref, 'refs/tags/') || !startsWith(github.event.head_commit.message, 'Native app:')
-    timeout-minutes: 90
-    strategy:
-      matrix:
-        os: [macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps: *uat-steps
-  package-mac-intel:
-    needs: [test, uat-mac-intel]
-    strategy:
-      matrix:
-        include:
-          - { os: macos-15-intel, target: x86_64-apple-darwin, bundles: 'dmg' }
-    runs-on: ${{ matrix.os }}
-    steps: *package-steps
   publish-mac-intel:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: package-mac-intel
@@ -283,7 +355,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { path: installers, pattern: 'installers-*', merge-multiple: true } # not the native test builds or UAT reports
+        with: { path: installers, pattern: 'installers-*', merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
           files: installers/**

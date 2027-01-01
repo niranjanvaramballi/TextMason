@@ -8,6 +8,28 @@ pub fn is_prose(language: &str) -> bool {
     matches!(language, "plaintext" | "markdown" | "text" | "log" | "restructuredtext" | "asciidoc" | "latex" | "tex" | "html" | "xml")
 }
 
+/// Character ranges of the `code` in a line of Markdown: between two runs of equally many backticks.
+pub fn inline_code(line: &str) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = vec![];
+    for (i, _) in line.chars().enumerate().filter(|(_, c)| *c == '`') {
+        match runs.last_mut().filter(|r| r.end == i) {
+            Some(r) => r.end = i + 1,
+            None => runs.push(i..i + 1),
+        }
+    }
+    let (mut out, mut k) = (vec![], 0);
+    while k < runs.len() {
+        match (k + 1..runs.len()).find(|j| runs[*j].len() == runs[k].len()) {
+            Some(j) => {
+                out.push(runs[k].end..runs[j].start);
+                k = j + 1;
+            }
+            None => k += 1,
+        }
+    }
+    out
+}
+
 const MIN_LETTERS: usize = 3;
 
 /// Words with their character ranges. Identifiers in camelCase and snake_case are split into their parts; words with
@@ -86,6 +108,12 @@ mod tests {
         assert_eq!(w("'quoted'"), ["quoted"]);
         assert_eq!(words("é www.site.org/abc then").last().unwrap().1, 19..23);
         assert!(w("ab CD").is_empty());
+    }
+
+    #[test]
+    fn code_in_a_line_of_markdown() {
+        assert_eq!(inline_code("é `ab` x ``c`d`` `open"), [3..5, 11..14]);
+        assert!(inline_code("none ``` here").is_empty());
     }
 
     #[test]

@@ -241,6 +241,12 @@ impl Syntax {
         paint
     }
 
+    /// Is this byte in a code block of a Markdown text?
+    pub fn in_code_block(&self, byte: usize) -> bool {
+        let node = self.tree.as_ref().and_then(|t| t.root_node().descendant_for_byte_range(byte, byte + 1));
+        std::iter::successors(node, |n| n.parent()).any(|n| matches!(n.kind(), "fenced_code_block" | "indented_code_block"))
+    }
+
     /// Is this byte inside a string or a comment, where brackets are only text?
     pub fn is_literal(&self, byte: usize) -> bool {
         let Some(node) = self.tree.as_ref().and_then(|t| t.root_node().descendant_for_byte_range(byte, byte + 1)) else { return false };

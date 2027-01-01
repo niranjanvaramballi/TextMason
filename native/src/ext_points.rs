@@ -1,7 +1,7 @@
 //! What installed extensions add to the editor, read from tm-ext's `ext:contributions` answer: commands and their
 //! keys, menu entries, languages with their grammars, snippets and colour themes.
 use crate::monarch::Monarch;
-use crate::theme::Theme;
+use crate::theme::{contrast, Theme};
 use crate::udl::{self, Udl};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -238,7 +238,21 @@ pub fn theme(data: &Value) -> Theme {
         };
         *slot = x;
     }
+    // text keeps its colour on a selection, so one that hides it (bright yellow in high contrast themes, or a colour
+    // that was meant to be transparent) moves towards the background
+    let strong = t.selection;
+    for part in (0..10).rev() {
+        if contrast(t.fg, t.selection) >= 4.5 {
+            break;
+        }
+        t.selection = mix(strong, t.bg, part);
+    }
     t
+}
+
+/// `part` tenths of `a`, the rest of `b`.
+fn mix(a: u32, b: u32, part: u32) -> u32 {
+    [16, 8, 0].into_iter().map(|s| (((a >> s) & 0xff) * part + ((b >> s) & 0xff) * (10 - part)) / 10 << s).sum()
 }
 
 #[cfg(test)]
@@ -297,9 +311,11 @@ mod tests {
 
     #[test]
     fn themes() {
-        let t = theme(&json!({ "base": "vs", "colors": { "editor.background": "#fff8e7", "focusBorder": "#abc", "editor.selectionBackground": "#11223344" }, "rules": [{ "token": "comment", "foreground": "008000" }, { "token": "string.escape", "foreground": "ff0000" }, { "token": "", "foreground": "101010" }, { "token": "keyword" }] }));
-        assert_eq!((t.dark, t.bg, t.accent, t.selection, t.fg), (false, 0xfff8e7, 0xaabbcc, 0x112233, 0x101010));
+        let t = theme(&json!({ "base": "vs", "colors": { "editor.background": "#fff8e7", "focusBorder": "#abc", "editor.selectionBackground": "#ccddee44" }, "rules": [{ "token": "comment", "foreground": "008000" }, { "token": "string.escape", "foreground": "ff0000" }, { "token": "", "foreground": "101010" }, { "token": "keyword" }] }));
+        assert_eq!((t.dark, t.bg, t.accent, t.selection, t.fg), (false, 0xfff8e7, 0xaabbcc, 0xccddee, 0x101010));
         assert_eq!((t.syntax.comment, t.syntax.escape, t.syntax.keyword), (0x008000, 0xff0000, Theme::light().syntax.keyword));
         assert_eq!(theme(&Value::Null).bg, Theme::dark().bg);
+        let t = theme(&json!({ "base": "hc-black", "colors": { "editor.background": "#000000", "editor.foreground": "#ffffff", "editor.selectionBackground": "#f3f518" } }));
+        assert!(contrast(t.fg, t.selection) >= 4.5 && contrast(t.selection, t.bg) > 1.5, "{:06x}", t.selection);
     }
 }

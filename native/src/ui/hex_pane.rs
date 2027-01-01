@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 const ROW_BYTES: u64 = 16;
 const ROW: f32 = 20.0;
+/// Space left of the offsets.
+const LEFT: f32 = 8.0;
 const FONT_SIZE: f32 = 13.0;
 /// Bytes are read and kept in blocks of this size.
 const BLOCK: u64 = 16 * 1024;
@@ -395,7 +397,7 @@ impl HexPane {
 
     fn mouse(&mut self, at: gpui::Point<Pixels>, extend: bool, cx: &mut Context<Self>) {
         let row = ((at.y - self.body.top()) / px(ROW)).max(0.) as u64;
-        let (k, text_side) = byte_at((at.x - self.body.left()) / self.char_width);
+        let (k, text_side) = byte_at((at.x - self.body.left() - px(LEFT)) / self.char_width);
         self.text_side = text_side;
         self.go_to((self.top + row) * ROW_BYTES + k, extend, cx);
     }
@@ -494,7 +496,7 @@ impl Render for HexPane {
         let head = bar(&t)
             .child("Hex View")
             .child(div().px_2().text_color(hex(t.muted)).child(format!("{} · {}{changed}", name_of(&self.path), size_text(self.size))))
-            .child(div().w(px(250.)).child(self.offset_field.clone()))
+            .child(div().w(px(290.)).child(self.offset_field.clone()))
             .child(div().flex_1())
             .child(div().px_2().text_color(hex(t.muted)).child(format!("0x{:X}", self.cursor)))
             .when(!self.edits.is_empty(), |d| d.child(action_button("hex-save", "Save", true, &t).on_click(cx.listener(|v, _, _, cx| v.with_workbench(cx, |w, cx| w.hex_save(cx))))))
@@ -505,7 +507,7 @@ impl Render for HexPane {
             return root.child(head).child(div().p_3().text_color(hex(t.error)).child(format!("Cannot open: {e}")));
         }
         let end = (self.top + self.rows + 1).min(self.total_rows());
-        let rows: Vec<_> = (self.top..end).map(|r| div().h(px(ROW)).flex().items_center().whitespace_nowrap().when(r == self.cursor / ROW_BYTES, |d| d.bg(hex(t.line_highlight))).child(self.row(r, &t))).collect();
+        let rows: Vec<_> = (self.top..end).map(|r| div().h(px(ROW)).pl(px(LEFT)).flex().items_center().whitespace_nowrap().when(r == self.cursor / ROW_BYTES, |d| d.bg(hex(t.line_highlight))).child(self.row(r, &t))).collect();
         let me = cx.entity().downgrade();
         let measure = canvas(
             move |bounds, window, cx| {

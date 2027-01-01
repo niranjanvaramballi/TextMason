@@ -1,6 +1,8 @@
 //! `cargo xtask <command>`: what is needed to turn the native app into installers. See docs/BUILD.md.
 mod build;
 mod check;
+mod extension;
+mod notices;
 mod package;
 mod portable;
 mod publish;
@@ -20,7 +22,11 @@ const USAGE: &str = "cargo xtask <command>
   sizes <folder>
       every installer in the folder is under 50 MB
   publish <folder>
-      puts the installers in the folder into releases/<version>/ in place of older ones, and stages that in Git";
+      puts the installers in the folder into releases/<version>/ in place of older ones, and stages that in Git
+  notices [--check]
+      writes THIRD_PARTY_NOTICES.md, and fails on a licence that is not allowed; --check: only fails if the file would change
+  extension <ext.zip> | --pack <folder> --out <ext.zip>, --download <url> [--homepage <url>] [--icon <url>] [--index <file>]
+      packages an extension and prints its marketplace entry, or puts it into an index (docs/marketplace/README.md)";
 
 /// The bundler reports its steps through `log`.
 struct Printer;
@@ -53,7 +59,7 @@ pub fn version() -> Result<String> {
 fn option(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {
     let Some(i) = args.iter().position(|a| a == name) else { return Ok(None) };
     args.remove(i);
-    if i < args.len() { Ok(Some(args.remove(i))) } else { Err(format!("{name} needs a value")) }
+    if args.get(i).is_some_and(|v| !v.starts_with("--")) { Ok(Some(args.remove(i))) } else { Err(format!("{name} needs a value")) }
 }
 
 /// Takes `--name` out of the arguments.
@@ -68,8 +74,12 @@ fn run(mut args: Vec<String>) -> Result<()> {
         return Err(USAGE.into());
     }
     let command = args.remove(0);
+    if command == "extension" {
+        return extension::run(args);
+    }
     let (target, number) = (option(&mut args, "--target")?, option(&mut args, "--version")?);
     let (no_build, hooks) = (flag(&mut args, "--no-build"), flag(&mut args, "--expect-hooks"));
+    let only_check = flag(&mut args, "--check");
     match (command.as_str(), args.as_slice()) {
         ("package", []) => {
             let target = target.map_or_else(build::host_triple, Ok)?;
@@ -84,6 +94,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         ("check", [exe]) => check::executable(Path::new(exe)),
         ("sizes", [dir]) => check::sizes(Path::new(dir)),
         ("publish", [dir]) => publish::publish(&root(), Path::new(dir), &version()?),
+        ("notices", []) => notices::notices(only_check),
         _ => Err(USAGE.into()),
     }
 }

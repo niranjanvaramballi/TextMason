@@ -36,6 +36,8 @@ pub struct TextField {
     pub multiline: bool,
     /// Width in characters, for wrapping and for keeping the caret in view.
     pub cols: usize,
+    /// Code, paths and patterns; otherwise the font of the rest of the app.
+    pub mono: bool,
     focus_handle: FocusHandle,
     needs_focus: bool,
     blur: Option<Subscription>,
@@ -57,7 +59,7 @@ impl TextField {
                 }
             })
         });
-        Self { model: EditorModel::default(), theme, placeholder: SharedString::default(), secret: false, multiline: false, cols: 60, focus_handle, needs_focus: false, blur: None, _intercept: intercept }
+        Self { model: EditorModel::default(), theme, placeholder: SharedString::default(), secret: false, multiline: false, cols: 60, mono: true, focus_handle, needs_focus: false, blur: None, _intercept: intercept }
     }
 
     pub fn text(&self) -> String {
@@ -140,7 +142,7 @@ impl Render for TextField {
                 row = row.child(part(r.start..sa)).child(div().bg(hex(t.selection)).child(part(sa..sb))).child(part(sb..r.end));
             }
             if text.is_empty() {
-                row = row.child(div().text_color(hex(t.muted)).child(self.placeholder.clone()));
+                row = row.child(div().min_w_0().truncate().text_color(hex(t.muted)).child(self.placeholder.clone()));
             }
             lines.push(row);
         }
@@ -159,7 +161,7 @@ impl Render for TextField {
                 .border_1()
                 .border_color(if focused { hex(t.accent) } else { hex(t.border) })
                 .rounded_sm()
-                .font(mono_font())
+                .when(self.mono, |d| d.font(mono_font()))
                 .text_color(hex(t.fg))
                 .text_size(px(FONT_SIZE))
                 .when(self.multiline, |d| d.min_h(px(ROW * 3. + 8.)))

@@ -42,6 +42,7 @@ impl Workbench {
             let (m, s) = (&d.doc.model, d.doc.model.primary());
             let range = m.word_at(s.head);
             let on_it = m.selections().len() == 1 && !range.is_empty() && (s.is_empty() || s.range() == range);
+            let on_it = on_it && !d.doc.is_keyword(m.rope().char_to_byte(range.start));
             on_it.then(|| Name { doc: d.id, version: m.version(), range })
         });
         if name == self.lsp.occurrences.name {

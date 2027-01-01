@@ -38,6 +38,14 @@ fn unknown_words_are_marked_corrected_and_learned(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn code_blocks_in_markdown_are_not_checked() {
+    let mut d = Document::open("/a.md".into(), "A tetx `npmx` wrod\n\n```sh\nnpmx run\n```\n\nlast wrod\n", "utf8".into(), false, "LF");
+    d.sync_syntax();
+    let found: Vec<String> = words_in(&d, 0..7).into_iter().map(|w| w.0).collect();
+    assert_eq!(found, ["tetx", "wrod", "last", "wrod"]);
+}
+
+#[test]
 fn code_is_checked_in_comments_and_strings_only() {
     let mut d = Document::open("/a.rs".into(), "fn wrnog() {\n    // wrnog tetx\n    \"strng\";\n}\n", "utf8".into(), false, "LF");
     d.sync_syntax();

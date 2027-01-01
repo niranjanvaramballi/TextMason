@@ -27,3 +27,14 @@ fn the_word_at_the_caret_is_marked_wherever_it_stands_alone(cx: &mut TestAppCont
     cx.simulate_keystrokes("ctrl-alt-up");
     assert_eq!(marked(cx, &wb), [0usize; 0], "several carets");
 }
+
+#[gpui::test]
+fn keywords_are_not_marked(cx: &mut TestAppContext) {
+    let (wb, cx, dir) = setup(cx, "native-occurrences-keyword");
+    let file = dir.join("a.rs");
+    std::fs::write(&file, "fn one() {}\nfn two() { one() }\n").unwrap();
+    super::super::testkit::open(cx, &wb, &file);
+    assert_eq!(marked(cx, &wb), [0usize; 0], "fn");
+    cx.simulate_keystrokes("right right right");
+    assert_eq!(marked(cx, &wb), [3, 23], "a name");
+}

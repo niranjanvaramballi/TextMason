@@ -226,6 +226,20 @@ impl Document {
         self.syntax.as_ref().is_some_and(|s| s.is_literal(byte)) || self.line_syntax.as_ref().is_some_and(|s| s.is_literal(self.model.rope(), byte))
     }
 
+    /// Is the word at this byte a keyword of the language?
+    pub fn is_keyword(&self, byte: usize) -> bool {
+        let rope = self.model.rope();
+        let (line, keyword) = (rope.byte_to_line(byte), crate::syntax::Token::Keyword);
+        let at = byte - rope.line_to_byte(line);
+        let parsed = self.syntax.as_ref().is_some_and(|s| s.highlight_bytes(rope, byte..byte + 1).iter().any(|(_, t)| *t == keyword));
+        parsed || self.line_syntax.as_ref().is_some_and(|s| s.highlight(rope, line).iter().any(|(r, t)| r.contains(&at) && *t == keyword))
+    }
+
+    /// Is this byte in a block of code in Markdown?
+    pub fn in_code_block(&self, byte: usize) -> bool {
+        self.syntax.as_ref().is_some_and(|s| s.in_code_block(byte))
+    }
+
     /// Feed the model's edits to the parser and to everything kept per line; call after every editing command.
     pub fn sync_syntax(&mut self) {
         let edits = self.model.take_byte_edits();

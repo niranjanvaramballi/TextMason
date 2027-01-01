@@ -107,7 +107,11 @@ pub fn parse_locations(v: &Value, platform: &str) -> Vec<Location> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub label: String,
+    /// Directly behind the name, such as the parameters.
+    pub signature: String,
     pub detail: String,
+    /// The server was asked for the detail it left out.
+    pub described: bool,
     pub kind: &'static str,
     /// What to insert, and whether it is a snippet.
     pub text: String,
@@ -185,7 +189,9 @@ impl Completion {
                     (None, None)
                 };
                 Some(Item {
-                    detail: it["labelDetails"]["description"].as_str().or(it["detail"].as_str()).unwrap_or_default().lines().next().unwrap_or_default().to_string(),
+                    signature: it["labelDetails"]["detail"].as_str().unwrap_or_default().to_string(),
+                    detail: first_line(it["labelDetails"]["description"].as_str().or(it["detail"].as_str())),
+                    described: false,
                     kind: it["kind"].as_u64().and_then(|k| KINDS.get((k as usize).checked_sub(1)?)).copied().unwrap_or(""),
                     text: given.or(it["insertText"].as_str()).unwrap_or(&label).to_string(),
                     snippet: it["insertTextFormat"].as_u64().or(defaults["insertTextFormat"].as_u64()) == Some(2),
@@ -227,6 +233,21 @@ impl Completion {
         self.selected = (self.selected as isize + by).rem_euclid(n) as usize;
     }
 
+    /// The chosen item when it has no detail and nobody asked for it yet; from now on it counts as asked for.
+    pub fn undescribed(&mut self) -> Option<(usize, Value)> {
+        let i = *self.shown.get(self.selected)?;
+        let it = self.items.get_mut(i).filter(|it| it.detail.is_empty() && !it.described && it.raw["textmason"] != true)?;
+        it.described = true;
+        Some((i, it.raw.clone()))
+    }
+
+    /// The server's answer about the item `i`, if it is still the one that was asked about.
+    pub fn describe(&mut self, i: usize, raw: &Value, full: &Value) {
+        if let Some(it) = self.items.get_mut(i).filter(|it| it.raw == *raw) {
+            it.detail = first_line(full["detail"].as_str());
+        }
+    }
+
     pub fn chosen(&self) -> Option<&Item> {
         self.items.get(*self.shown.get(self.selected)?)
     }
@@ -252,6 +273,10 @@ impl Completion {
         };
         Some(Insertion { before, after, text, select, stops })
     }
+}
+
+fn first_line(s: Option<&str>) -> String {
+    s.unwrap_or_default().lines().next().unwrap_or_default().to_string()
 }
 
 /// Snippet text without its marks, and what to select: the first tab stop, or the end.

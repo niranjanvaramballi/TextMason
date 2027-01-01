@@ -414,6 +414,24 @@ fn parameter_hints_follow_the_call(cx: &mut TestAppContext) {
     assert_eq!(hint(&mut f), Some(("call()".into(), None)), "the other overload");
     f.cx.simulate_input(")");
     f.until("closed after the call", |f| hint(f).is_none());
+    assert_eq!(f.log_lines().iter().filter(|l| l.starts_with("null in textDocument/")).count(), 0, "absent fields are left out: {:?}", f.log_lines());
+}
+
+#[gpui::test]
+fn a_server_that_refuses_background_questions_is_not_in_the_way(cx: &mut TestAppContext) {
+    let mut f = start(cx, "native-lsp-refused", "reject word\n");
+    let asked = |f: &mut Fixture, m: &str| f.log_lines().iter().filter(|l| **l == format!("textDocument/{m}")).count();
+    let before = status(&mut f);
+    f.cx.simulate_keystrokes("end");
+    f.until("other uses of the name", |f| asked(f, "documentHighlight") > 0);
+    f.wb.update(f.cx, |w, cx| w.show_hover(cx));
+    f.until("hover", |f| asked(f, "hover") > 0);
+    f.cx.simulate_keystrokes("end");
+    f.cx.simulate_input("x");
+    f.cx.simulate_input("(");
+    f.until("completion and signature help", |f| asked(f, "completion") > 0 && asked(f, "signatureHelp") > 0);
+    f.until("the log has the reason", |f| f.wb.read_with(f.cx, |w, _| w.lsp.actions.log.iter().any(|l| l.contains("signatureHelp failed") && l.contains("InvalidParams"))));
+    assert_eq!(status(&mut f), before);
 }
 
 #[gpui::test]

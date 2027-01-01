@@ -4,7 +4,7 @@ use super::flow::Flow;
 use super::quick_pick::PickItem;
 use super::workbench::Workbench;
 use crate::document::Document;
-use crate::spell_words::{is_prose, words};
+use crate::spell_words::{inline_code, is_prose, words};
 use gpui::{Context, Task};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -33,9 +33,15 @@ fn words_in(doc: &Document, lines: Range<usize>) -> Vec<(String, Range<usize>)> 
     let mut out = vec![];
     for l in lines {
         let start = rope.line_to_char(l);
-        for (w, r) in words(&doc.model.line(l)) {
+        let line = doc.model.line(l);
+        let code = if doc.mode.id == "markdown" { inline_code(&line) } else { vec![] };
+        for (w, r) in words(&line) {
+            if code.iter().any(|c| c.contains(&r.start)) {
+                continue;
+            }
             let r = start + r.start..start + r.end;
-            if prose || doc.is_literal(rope.char_to_byte(r.start)) {
+            let byte = rope.char_to_byte(r.start);
+            if if prose { !doc.in_code_block(byte) } else { doc.is_literal(byte) } {
                 out.push((w, r));
             }
         }
@@ -130,7 +136,7 @@ impl Workbench {
         let (Some((word, range)), Some(id)) = (self.misspelled_here(), self.state.doc().map(|d| d.id)) else { return self.report("The word at the caret is not marked as misspelled", false, cx) };
         self.flow(cx, move |f| async move {
             let items = f.spelling_items(&word).await;
-            let v = f.pick(format!("“{word}” is not in the dictionary"), items).await?.value;
+            let v = f.pick_at_caret(format!("“{word}” is not in the dictionary"), items).await?.value;
             f.spelling_chosen(id, &word, range, &v).await
         });
     }

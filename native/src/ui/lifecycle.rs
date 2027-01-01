@@ -706,13 +706,7 @@ async fn target_path(this: &WeakEntity<Workbench>, id: u64, pick: bool, cx: &mut
     let rx = cx.update(|_, cx| cx.prompt_for_new_path(&dir, Some(&name))).ok()?;
     match rx.await.ok()? {
         Ok(chosen) => chosen,
-        Err(e) => {
-            let _ = this.update(cx, |w, cx| {
-                w.state.set_status(format!("The save dialog could not be opened: {e:#}"), true);
-                cx.notify();
-            });
-            None
-        }
+        Err(e) => super::flow::Flow::new(this.clone(), cx).typed_path(&format!("{e:#}"), "Save as", &dir.join(&name).to_string_lossy()).await,
     }
 }
 

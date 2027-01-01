@@ -109,21 +109,23 @@ impl Render for ChangesPane {
             })
             .children(self.refresh.clone().map(|r| tool("changes-refresh", "Refresh", false, &t).on_click(cx.listener(move |c, _, _, cx| c.run(r.clone(), cx)))));
         let list = uniform_list("changes-rows", count, cx.processor(move |c, range: Range<usize>, _, cx| {
-            let shown = c.shown();
+            let (shown, c_selected) = (c.shown(), c.selected);
             (range.start.min(shown.len())..range.end.min(shown.len()))
                 .map(|i| {
                     let e = shown[i];
                     let (mark, tip) = describe(&e.status);
                     let color = match e.status.as_str() {
-                        "A" | "rightOnly" => 0x3fb950,
-                        "D" | "leftOnly" => 0xd2453f,
+                        "A" | "rightOnly" => t.green(),
+                        "D" | "leftOnly" => t.red(),
                         "same" => t.muted,
-                        _ => 0xd4a23a,
+                        _ => t.amber(),
                     };
+                    let on = |c: u32| hex(if i == c_selected { t.on_selection(c) } else { c });
                     div()
                         .id(("change", i))
                         .debug_selector(|| format!("change-{i}"))
                         .h(px(24.))
+                        .w_full()
                         .px_3()
                         .flex()
                         .items_center()
@@ -132,9 +134,9 @@ impl Render for ChangesPane {
                         .cursor_pointer()
                         .when(i == c.selected, |d| d.bg(hex(t.selection)))
                         .hover(|d| d.bg(hex(t.hover)))
-                        .child(div().w(px(14.)).flex_none().text_color(hex(color)).child(mark))
+                        .child(div().w(px(14.)).flex_none().text_color(on(color)).child(mark))
                         .child(div().child(e.label.clone()))
-                        .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(if e.detail.is_empty() { tip.to_string() } else { e.detail.clone() }))
+                        .child(div().text_size(px(11.)).text_color(on(t.muted)).child(if e.detail.is_empty() { tip.to_string() } else { e.detail.clone() }))
                         .on_click(cx.listener(move |c, e: &ClickEvent, _, cx| {
                             c.selected = i;
                             if e.click_count() > 1 {

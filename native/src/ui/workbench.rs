@@ -8,7 +8,6 @@ use crate::editor::{EditorModel, Selection};
 use crate::services::Services;
 use crate::state::{EditCmd, FindToggle, Focus, Outcome, SideView, State};
 use crate::theme::Theme;
-use crate::workspace::parse_list;
 use futures::StreamExt;
 use gpui::prelude::*;
 use gpui::{
@@ -22,6 +21,9 @@ use std::path::PathBuf;
 /// Title, keys and what makes the action: TextMason's own commands, then those of extensions.
 type PaletteEntry = (gpui::SharedString, String, std::rc::Rc<dyn Fn() -> Box<dyn Action>>);
 
+/// The narrowest and widest side bar.
+const SIDE_WIDTH: (f32, f32) = (160., 700.);
+
 pub struct Workbench {
     pub state: State,
     pub services: Services,
@@ -34,6 +36,10 @@ pub struct Workbench {
     /// IME composition range (characters) in the input target.
     pub(super) marked: Option<Range<usize>>,
     window_title: String,
+    /// Width of the side bar once the user has dragged its edge; before, every view has a width of its own.
+    pub(super) side_width: Option<f32>,
+    /// The edge of the side bar is being dragged.
+    side_sizing: bool,
     _events: Task<()>,
     // ---- Terminal and Source Control (ui::terminal_view, ui::scm_view)
     pub terminal: gpui::Entity<super::terminal_view::TerminalView>,
@@ -100,6 +106,8 @@ impl Workbench {
             palette,
             explorer_scroll: UniformListScrollHandle::new(),
             marked: None,
+            side_width: settings["workbench.sideBar.width"].as_f64().map(|w| (w as f32).clamp(SIDE_WIDTH.0, SIDE_WIDTH.1)),
+            side_sizing: false,
             window_title: String::new(),
             _events: task,
             terminal,
@@ -235,25 +243,17 @@ impl Workbench {
     }
 
     pub fn open_file_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = this.update(cx, |this, cx| paths.into_iter().for_each(|p| this.open_path(p, cx)));
-            }
-        })
-        .detach();
+        self.flow(cx, |f| async move {
+            let paths = f.choose_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None }).await?;
+            f.update(|w, cx| paths.into_iter().for_each(|p| w.open_path(p, cx)))
+        });
     }
 
     pub fn open_folder_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                if let Some(p) = paths.into_iter().next() {
-                    let _ = this.update(cx, |this, cx| this.open_folder(p, cx));
-                }
-            }
-        })
-        .detach();
+        self.flow(cx, |f| async move {
+            let dir = f.choose_folder().await?;
+            f.update(|w, cx| w.open_folder(dir, cx))
+        });
     }
 
     pub fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
@@ -266,7 +266,7 @@ impl Workbench {
                 // ---- Source Control follows the open folder
                 let folder = listed.is_ok().then(|| root.clone());
                 match listed {
-                    Ok(v) => this.state.explorer.set_root(root, parse_list(&v)),
+                    Ok(v) => this.state.explorer.set_root(root, this.listed(&v)),
                     Err(e) => this.state.set_status(e, true),
                 }
                 if folder.is_some() {
@@ -406,8 +406,8 @@ impl Workbench {
 
     // ---- rendering
 
-    fn title(&self) -> String {
-        let doc = self.state.doc().map(|d| format!("{}{}", if d.doc.is_dirty() { "● " } else { "" }, d.doc.title()));
+    pub(super) fn title(&self) -> String {
+        let doc = self.pane_in_front().map(|p| p.title.clone()).or_else(|| self.state.doc().map(|d| format!("{}{}", if d.doc.is_dirty() { "● " } else { "" }, d.doc.title())));
         let folder = self.state.explorer.root_name();
         [doc, folder, Some("TextMason".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" — ")
     }
@@ -500,12 +500,52 @@ impl Workbench {
             SideView::Macros => Some(self.macros_panel(t, cx)),
         };
         if let Some((view, width)) = self.feature_panel(t, cx) {
-            return div().w(px(width)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
+            return div().w(px(self.side_width.unwrap_or(width))).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
         }
         if let Some(view) = other {
-            return div().w(px(280.)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
+            return div().w(px(self.side_width.unwrap_or(280.))).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(view);
         }
         self.explorer_panel(t, cx)
+    }
+
+    fn sidebar_edge(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let edge = div().id("sidebar-edge").debug_selector(|| "sidebar-edge".into()).absolute().top_0().right_0().h_full().w(px(4.)).occlude().cursor(gpui::CursorStyle::ResizeLeftRight);
+        edge.hover(|d| d.bg(hex(t.accent))).when(self.side_sizing, |d| d.bg(hex(t.accent))).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.side_sizing = true;
+            cx.stop_propagation();
+            cx.notify();
+        }))
+    }
+
+    /// Over the whole window while the edge is dragged, so that the pointer may leave it.
+    fn sidebar_drag(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    // the activity bar is to the left
+                    this.side_width = Some((f32::from(e.position.x) - 44.).clamp(SIDE_WIDTH.0, SIDE_WIDTH.1));
+                } else {
+                    this.sidebar_sized();
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.sidebar_sized();
+                cx.notify();
+            }))
+    }
+
+    fn sidebar_sized(&mut self) {
+        self.side_sizing = false;
+        if let Some(w) = self.side_width {
+            self.save_settings(json!({ "workbench.sideBar.width": w }));
+        }
     }
 
     /// The tabs of an editor group.
@@ -712,14 +752,19 @@ impl Workbench {
         // ---- items of extensions (ui::ext_host)
         right.extend(self.ext_status_items(false, cx));
         // ---- language server state (ui::lsp_view)
-        if let Some(s) = self.lsp_status() {
+        // a pane in front (hex view, comparison ...) has no caret, encoding or language of its own
+        let shown = self.state.doc().filter(|_| self.pane_in_front().is_none());
+        if let Some(s) = self.lsp_status().filter(|_| shown.is_some()) {
             right.push(status_item(s).id("status-lsp").debug_selector(|| "status-lsp".into()).cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.server_actions(cx))).into_any_element());
         }
         // ---- (ui::java_view)
         if let Some(s) = self.java_status() {
             right.push(status_item(s).id("status-java").cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.rebuild_java_index(cx))).into_any_element());
         }
-        if let Some(d) = self.state.doc() {
+        if let Some(p) = self.pane_in_front() {
+            right.push(status_item(p.title.clone()).debug_selector(|| "status-pane".into()).into_any_element());
+        }
+        if let Some(d) = shown {
             let m = &d.doc.model;
             let p = m.primary();
             let (l, _) = m.line_col(p.head);
@@ -739,7 +784,7 @@ impl Workbench {
         }
         // ---- modes that change what keys do (ui::view_commands, ui::macros_view)
         let zoom = self.state.look.zoom;
-        let doc = self.state.doc().map(|d| &d.doc);
+        let doc = shown.map(|d| &d.doc);
         let modes = [
             (self.ed.macros.recorder.on, "● REC".to_string()),
             (self.state.look.block_select, "BLOCK".into()),
@@ -786,7 +831,7 @@ impl Workbench {
                 .when(k == p.selected, |s| s.bg(hex(t.selection)))
                 .hover(|s| s.bg(hex(t.hover)))
                 .child(div().text_color(hex(t.fg)).child(title.clone()))
-                .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(keys.clone()))
+                .child(div().text_size(px(11.)).text_color(hex(if k == p.selected { t.on_selection(t.muted) } else { t.muted })).child(keys.clone()))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.state.palette.selected = k;
                     this.enter(false, w, cx);
@@ -918,7 +963,7 @@ pub(crate) fn field_view(m: &EditorModel, focused: bool, placeholder: &str, t: &
         .text_size(px(13.))
         .whitespace_nowrap();
     if text.is_empty() && !focused {
-        return el.child(div().text_color(hex(t.muted)).child(placeholder.to_string()));
+        return el.child(div().min_w_0().truncate().text_color(hex(t.muted)).child(placeholder.to_string()));
     }
     el = el.child(part(0..a));
     if a == b {
@@ -929,7 +974,7 @@ pub(crate) fn field_view(m: &EditorModel, focused: bool, placeholder: &str, t: &
         el = el.child(div().bg(hex(t.selection)).child(part(a..b)));
     }
     let el = el.child(part(b..text.len()));
-    if text.is_empty() { el.child(div().pl_1().text_color(hex(t.muted)).child(placeholder.to_string())) } else { el }
+    if text.is_empty() { el.child(div().pl_1().min_w_0().truncate().text_color(hex(t.muted)).child(placeholder.to_string())) } else { el }
 }
 
 impl Focusable for Workbench {
@@ -1003,7 +1048,7 @@ impl Render for Workbench {
         let scm_prompt = self.scm_overlay(window, cx);
         let mut body = div().flex_1().min_h_0().flex().child(self.activity_bar(&t, cx));
         if self.state.sidebar {
-            body = body.child(self.sidebar(&t, cx));
+            body = body.child(self.sidebar(&t, cx).relative().child(self.sidebar_edge(&t, cx)));
         }
         body = body.child(main);
         let root = div()
@@ -1041,6 +1086,7 @@ impl Render for Workbench {
             // ---- messages with buttons, the editor's menu, commands of extensions (ui::notices, ui::context_menu)
             .children(self.notices_view(&t, cx))
             .children(self.context_menu_view(&t, cx))
+            .when(self.side_sizing, |d| d.child(self.sidebar_drag(cx)))
             // ---- the menu bar's open menus (ui::menu_bar)
             .children(self.open_menus(&t, window, cx));
         actions::register(super::macros_view::register(super::ext_host::register(root, cx), cx), cx)

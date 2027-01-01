@@ -8,6 +8,7 @@ use crate::state::Focus;
 use crate::theme::Theme;
 use gpui::prelude::*;
 use gpui::{div, px, svg, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, Global, MouseButton, SharedString, Window};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub struct Pane {
@@ -108,6 +109,15 @@ impl Workbench {
     pub fn pane_in_front(&self) -> Option<&Pane> {
         let p = &self.tools.panes;
         p.active.filter(|_| p.shown == self.state.shown).and_then(|id| p.open.iter().find(|x| x.id == id))
+    }
+
+    /// The file shown in front, when it is one: of the document, or of the hex view or large file viewer over it.
+    pub(super) fn file_in_front(&self, cx: &App) -> Option<PathBuf> {
+        if self.pane_in_front().is_none() {
+            return self.state.doc()?.doc.path.clone();
+        }
+        let hex = self.front::<super::hex_pane::HexPane>().map(|v| v.read(cx).path.clone());
+        hex.or_else(|| self.front::<super::large_view::LargeView>().map(|v| v.read(cx).path.clone()))
     }
 
     /// The pane in front, when it is a `V`.

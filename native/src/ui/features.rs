@@ -82,7 +82,11 @@ impl Workbench {
     /// New settings are in effect: apply what the native app uses to everything that is already open.
     pub(super) fn settings_changed(&mut self, values: Value, cx: &mut Context<Self>) {
         // ---- view settings and what the editor commands read (ui::editing)
+        let hidden = self.ed.settings["files.exclude"] != values["files.exclude"];
         self.editing_settings(&values);
+        if hidden {
+            self.refresh_explorer(cx);
+        }
         self.apply_theme_setting(&values);
         self.state.font_size = crate::view::font_size(&values);
         self.lsp_setting_changed(values["lsp.enabled"].as_bool().unwrap_or(true), cx);

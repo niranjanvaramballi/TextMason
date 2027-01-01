@@ -1,4 +1,4 @@
-//! The installers. Names, identifiers and texts are those of version 0.3.0 (src-tauri/tauri.conf.json): an installer is
+//! The installers. Names, identifiers and texts are those of version 0.3.0: an installer is
 //! only an upgrade of what users have if they stay as they are.
 #![allow(deprecated)] // icon_path: the pinned packager needs it for the .msi
 use crate::{build, check, portable, root, Result};
@@ -37,7 +37,7 @@ fn settings(target: &str, out: &Path, version: &str, glibc: &str) -> Result<Sett
     } else {
         vec![PackageType::Deb, PackageType::Rpm]
     };
-    let icons = ["32x32.png", "128x128.png", "128x128@2x.png", "icon.icns", "icon.ico"].map(|i| file("src-tauri/icons").join(i).to_string_lossy().into_owned());
+    let icons = ["32x32.png", "128x128.png", "128x128@2x.png", "icon.icns", "icon.ico"].map(|i| file("assets/icons").join(i).to_string_lossy().into_owned());
     // without a certificate, sign ad hoc: macOS calls a downloaded app with no signature "damaged"
     let identity = std::env::var("APPLE_SIGNING_IDENTITY").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into());
     let bundle = BundleSettings {
@@ -77,7 +77,7 @@ fn settings(target: &str, out: &Path, version: &str, glibc: &str) -> Result<Sett
             nsis: Some(NsisSettings::default()),
             wix: Some(WixSettings { upgrade_code: Some(UPGRADE_CODE), ..Default::default() }),
             webview_install_mode: WebviewInstallMode::Skip,
-            icon_path: file("src-tauri/icons/icon.ico"), // the .msi reads only this one
+            icon_path: file("assets/icons/icon.ico"), // the .msi reads only this one
             ..Default::default()
         },
         ..Default::default()
@@ -123,12 +123,10 @@ mod tests {
         assert_eq!(UPGRADE_CODE, Uuid::new_v5(&Uuid::NAMESPACE_DNS, format!("{PRODUCT}.exe.app.x64").as_bytes()));
     }
 
+    /// Anything else would be installed beside 0.3.0 instead of replacing it.
     #[test]
-    fn settings_match_the_tauri_configuration() {
-        let conf = std::fs::read_to_string(root().join("src-tauri/tauri.conf.json")).unwrap();
-        for part in [format!("\"productName\": \"{PRODUCT}\""), format!("\"identifier\": \"{IDENTIFIER}\""), format!("\"minimumSystemVersion\": \"{}\"", build::MIN_MACOS), "\"installMode\": \"currentUser\"".into()] {
-            assert!(conf.contains(&part), "{part}");
-        }
+    fn identity_is_the_one_of_0_3_0() {
+        assert_eq!((PRODUCT, IDENTIFIER, build::MIN_MACOS), ("TextMason", "com.textmason.app", "10.15"));
         let dir = std::env::temp_dir();
         for t in ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
             let s = settings(t, &dir, "0.4.0", "2.35").unwrap();

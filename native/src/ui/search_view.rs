@@ -11,7 +11,7 @@ use crate::search::{char_col, plan_file, FilePlan, SearchField, SearchRow};
 use crate::state::{FindToggle, Focus, SideView};
 use crate::theme::Theme;
 use gpui::prelude::*;
-use gpui::{div, px, svg, uniform_list, Context, Div, MouseButton, PromptLevel, SharedString, Stateful, Window};
+use gpui::{div, px, svg, uniform_list, Context, Div, HighlightStyle, MouseButton, PromptLevel, SharedString, Stateful, StyledText, Window};
 use serde_json::{json, Value};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -329,7 +329,7 @@ impl Workbench {
     }
 
     fn search_row(&self, ix: usize, row: SearchRow, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let base = div().id(("search-row", ix)).debug_selector(|| format!("search-row-{ix}")).h(px(22.)).flex().items_center().gap_1().text_size(px(12.)).whitespace_nowrap().overflow_hidden().cursor_pointer().hover(|s| s.bg(hex(t.hover)));
+        let base = div().id(("search-row", ix)).debug_selector(|| format!("search-row-{ix}")).h(px(22.)).w_full().flex().items_center().gap_1().text_size(px(12.)).whitespace_nowrap().overflow_hidden().cursor_pointer().hover(|s| s.bg(hex(t.hover)));
         let s = &self.state.search;
         match row {
             SearchRow::File(i) => {
@@ -337,11 +337,11 @@ impl Workbench {
                 let rel = relative(self.state.explorer.root.as_deref(), &f.path);
                 let (dir, name) = rel.rsplit_once('/').map_or((String::new(), rel.clone()), |(d, n)| (d.to_string(), n.to_string()));
                 base.pl_2()
-                    .child(svg().path(if f.collapsed { "icons/chevron-right.svg" } else { "icons/chevron-down.svg" }).size(px(14.)).text_color(hex(t.muted)))
-                    .child(svg().path("icons/file.svg").size(px(14.)).text_color(hex(t.muted)))
+                    .child(svg().path(if f.collapsed { "icons/chevron-right.svg" } else { "icons/chevron-down.svg" }).size(px(14.)).flex_none().text_color(hex(t.muted)))
+                    .child(svg().path("icons/file.svg").size(px(14.)).flex_none().text_color(hex(t.muted)))
                     .child(div().text_color(hex(t.fg)).child(SharedString::from(name)))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_color(hex(t.muted)).text_size(px(11.)).child(SharedString::from(dir)))
-                    .child(div().px_1().mr_2().rounded_sm().bg(hex(t.input_bg)).text_size(px(10.)).child(f.hits.len().to_string()))
+                    .child(div().flex_none().px_1().mr_2().rounded_sm().bg(hex(t.input_bg)).text_size(px(10.)).child(f.hits.len().to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.state.search.toggle_collapsed(i);
                         cx.notify();
@@ -350,12 +350,12 @@ impl Workbench {
             SearchRow::Hit(i, k) => {
                 let h = &s.files[i].hits[k];
                 let (before, hit, after) = h.parts();
+                let mark = HighlightStyle { color: Some(hex(t.fg)), background_color: Some(hex(t.find_match)), ..Default::default() };
                 let (path, line, col, len) = (PathBuf::from(&s.files[i].path), h.line.saturating_sub(1), h.column.saturating_sub(1), h.length);
                 base.pl(px(40.))
-                    .text_color(hex(t.fg))
-                    .child(div().text_color(hex(t.muted)).child(SharedString::from(before)))
-                    .child(div().bg(hex(t.find_match)).rounded_sm().child(SharedString::from(hit)))
-                    .child(div().text_color(hex(t.muted)).child(SharedString::from(after)))
+                    .text_color(hex(t.muted))
+                    // one piece of text, so nothing comes between the match and the letters beside it
+                    .child(StyledText::new(format!("{before}{hit}{after}")).with_highlights([(before.len()..before.len() + hit.len(), mark)]))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_at(path.clone(), line, col, len, cx)))
             }
         }
@@ -380,9 +380,9 @@ impl Workbench {
                 .overflow_hidden()
                 .when(k == q.selected, |s| s.bg(hex(t.selection)))
                 .hover(|s| s.bg(hex(t.hover)))
-                .child(svg().path("icons/file.svg").size(px(14.)).text_color(hex(t.muted)))
+                .child(svg().path("icons/file.svg").size(px(14.)).flex_none().text_color(hex(t.muted)))
                 .child(div().text_color(hex(t.fg)).child(SharedString::from(name)))
-                .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(SharedString::from(dir)))
+                .child(div().text_size(px(11.)).text_color(hex(if k == q.selected { t.on_selection(t.muted) } else { t.muted })).child(SharedString::from(dir)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.quick_open.selected = k;
                     this.state.close_quick_open();

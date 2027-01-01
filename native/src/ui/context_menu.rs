@@ -145,7 +145,7 @@ impl Workbench {
                     .when(m.selected == Some(i), |d| d.bg(hex(t.selection)))
                     .hover(|d| d.bg(hex(t.hover)))
                     .child(e.label.clone())
-                    .child(div().text_size(px(11.)).text_color(hex(t.muted)).child(e.keys.clone()))
+                    .child(div().text_size(px(11.)).text_color(hex(if m.selected == Some(i) { t.on_selection(t.muted) } else { t.muted })).child(e.keys.clone()))
                     .on_click(cx.listener(move |w, _, _, cx| w.run_menu(i, cx)))
                     .into_any_element()
             })

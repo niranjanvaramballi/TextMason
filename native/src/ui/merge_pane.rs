@@ -216,6 +216,7 @@ impl MergePane {
                     div()
                         .id(("merge-line", i))
                         .h(px(ROW))
+                        .w_full()
                         .flex()
                         .items_center()
                         .whitespace_nowrap()

@@ -156,9 +156,9 @@ pub fn text_box(m: &EditorModel, shown: Option<&str>, focused: bool, placeholder
     let part = |r: Range<usize>| text[r].iter().collect::<String>();
     let mut el = div().px_2().py_1().flex().flex_col().bg(hex(t.input_bg)).border_1().border_color(if focused { hex(t.accent) } else { hex(t.border) }).rounded_sm().text_color(hex(t.fg)).text_size(px(13.));
     if text.is_empty() {
-        let row = div().h(px(18.)).flex().items_center().whitespace_nowrap();
-        let row = if focused { row.child(div().w(px(1.5)).h(px(15.)).bg(hex(t.cursor))) } else { row };
-        return el.child(row.child(div().pl_1().text_color(hex(t.muted)).child(placeholder.to_string())));
+        let row = div().h(px(18.)).flex().items_center().whitespace_nowrap().overflow_hidden();
+        let row = if focused { row.child(div().w(px(1.5)).h(px(15.)).flex_none().bg(hex(t.cursor))) } else { row };
+        return el.child(row.child(div().pl_1().min_w_0().truncate().text_color(hex(t.muted)).child(placeholder.to_string())));
     }
     for line in lines {
         let mut row = div().h(px(18.)).flex().items_center().whitespace_nowrap().overflow_hidden();

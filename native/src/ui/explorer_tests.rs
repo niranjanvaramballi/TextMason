@@ -182,3 +182,54 @@ fn a_file_is_read_and_written_in_a_chosen_encoding(cx: &mut TestAppContext) {
     answer(cx, "Cancel");
     assert_eq!(text(cx, &wb), "xПРИ");
 }
+
+#[gpui::test]
+fn excluded_names_are_hidden_and_one_row_is_lit(cx: &mut TestAppContext) {
+    let (wb, cx, root) = project(cx, "native-ex-hidden");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::write(root.join("data.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+    wb.update(cx, |w, cx| w.refresh_explorer(cx));
+    wait_until(cx, &wb, "new file listed", |w| names(w) == ["src", "data.bin", "notes.txt"]);
+    open(cx, &wb, &root.join("notes.txt"));
+    let (bin, before) = (root.join("data.bin"), wb.read_with(cx, |w, cx| w.file_in_front(cx)));
+    assert_eq!(before, Some(root.join("notes.txt")));
+    wb.update(cx, |w, cx| w.open_path(bin.clone(), cx));
+    wait_until(cx, &wb, "hex view", |w| w.pane_in_front().is_some());
+    wb.read_with(cx, |w, cx| {
+        assert_eq!(w.file_in_front(cx), Some(bin.clone()));
+        let (rows, notes, bin) = (w.state.explorer.rows(), root.join("notes.txt"), bin.to_string_lossy().into_owned());
+        let notes = notes.to_string_lossy();
+        assert_eq!(lit_row(&rows, Some(&notes), Some(&bin), false), Some(bin.as_str()));
+        assert_eq!(lit_row(&rows, Some(&notes), Some(&bin), true), Some(&*notes));
+        assert_eq!(lit_row(&rows, Some(&notes), Some("/elsewhere"), false), Some(&*notes));
+    });
+    // window title and status bar are about the hex view, not about the text behind it
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("status-pane").is_some());
+    wb.read_with(cx, |w, _| assert!(w.title().starts_with("data.bin [hex]"), "{}", w.title()));
+
+    wb.update(cx, |w, _| w.save_settings(json!({ "files.exclude": ["src"] })));
+    wait_until(cx, &wb, "the setting is followed", |w| names(w) == [".git", "data.bin", "notes.txt"]);
+}
+
+#[gpui::test]
+fn the_side_bar_is_dragged_wider_and_stays_so(cx: &mut TestAppContext) {
+    let (wb, cx, _) = project(cx, "native-side-width");
+    cx.run_until_parked();
+    let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
+    let to = point(edge.x + px(100.), edge.y);
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!((cx.debug_bounds("sidebar-edge").unwrap().center().x - to.x).abs() <= px(3.));
+    let svc = wb.read_with(cx, |w, _| w.services.clone());
+    let saved = || tm_files::settings(svc.host())["workbench.sideBar.width"].as_f64();
+    wait_until(cx, &wb, "width saved", |_| saved().is_some_and(|w| (w - 338.).abs() <= 3.));
+    // far to the left it stops at the narrowest
+    let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
+    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(point(px(5.), edge.y), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(point(px(5.), edge.y), MouseButton::Left, Modifiers::default());
+    wb.read_with(cx, |w, _| assert_eq!(w.side_width, Some(160.)));
+}

@@ -9,7 +9,7 @@ use crate::theme::Theme;
 use crate::workspace::{ExplorerAct, is_inside, parent_of, parse_list, relative, Row};
 use gpui::prelude::*;
 use gpui::{anchored, deferred, div, px, svg, uniform_list, AnyElement, ClipboardItem, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, ScrollStrategy, SharedString, Stateful, Window};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -100,6 +100,12 @@ impl Workbench {
 
     // ---- refreshing
 
+    /// The entries of a folder without the names in `files.exclude`.
+    pub(super) fn listed(&self, answer: &Value) -> Vec<crate::workspace::Entry> {
+        let hidden: Vec<&str> = self.ed.settings["files.exclude"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        parse_list(answer).into_iter().filter(|e| !hidden.contains(&e.name.as_str())).collect()
+    }
+
     /// List every folder on screen again.
     pub fn refresh_explorer(&mut self, cx: &mut Context<Self>) {
         self.refresh_dirs(self.state.explorer.shown_dirs(), cx);
@@ -118,7 +124,7 @@ impl Workbench {
                     }
                     match listed {
                         Ok(v) => {
-                            this.state.explorer.set_children(&dir, parse_list(&v));
+                            this.state.explorer.set_children(&dir, this.listed(&v));
                             this.explorer_ui.seen.insert(dir, mtime.unwrap_or(0.0));
                         }
                         // a folder that vanished disappears with its parent's listing; only other problems are news
@@ -407,16 +413,17 @@ impl Workbench {
                                     let rows = this.state.explorer.rows();
                                     let selected = this.state.explorer.selected.clone();
                                     let keyboard = this.state.focus == Focus::Explorer;
-                                    let active = this.state.doc().and_then(|d| d.doc.path.as_ref()).map(|p| p.to_string_lossy().into_owned());
+                                    let active = this.file_in_front(cx).map(|p| p.to_string_lossy().into_owned());
+                                    let lit = lit_row(&rows, selected.as_deref(), active.as_deref(), keyboard);
                                     rows[range.start.min(rows.len())..range.end.min(rows.len())]
                                         .iter()
                                         .enumerate()
                                         .map(|(k, row)| {
                                             let path = Some(row.entry.path.as_str());
-                                            let look = match (selected.as_deref() == path, active.as_deref() == path) {
-                                                (true, _) if keyboard => RowLook::Focused,
-                                                (false, false) => RowLook::Plain,
-                                                _ => RowLook::Marked,
+                                            let look = match lit == path {
+                                                true if keyboard => RowLook::Focused,
+                                                true => RowLook::Marked,
+                                                false => RowLook::Plain,
                                             };
                                             explorer_row(range.start + k, row, look, &theme, cx)
                                         })
@@ -429,7 +436,7 @@ impl Workbench {
                     .into_any_element()
             }
         };
-        div().w(px(240.)).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(header).child(body)
+        div().w(px(self.side_width.unwrap_or(240.))).flex_none().flex().flex_col().bg(hex(t.sidebar_bg)).border_r_1().border_color(hex(t.border)).child(header).child(body)
     }
 
     /// Keep the selected row in view after a key press.
@@ -571,18 +578,25 @@ enum RowLook {
     Focused,
 }
 
+/// The one row with a background: the selection while the keyboard is in the tree, else the file in front if it is listed.
+fn lit_row<'a>(rows: &[Row], selected: Option<&'a str>, active: Option<&'a str>, keyboard: bool) -> Option<&'a str> {
+    let listed = active.filter(|a| rows.iter().any(|r| r.entry.path == *a));
+    if keyboard { selected.or(listed) } else { listed.or(selected) }
+}
+
 fn explorer_row(ix: usize, row: &Row, look: RowLook, t: &Theme, cx: &mut Context<Workbench>) -> Stateful<Div> {
     let (path, menu_path) = (row.entry.path.clone(), row.entry.path.clone());
     let is_dir = row.entry.is_dir;
     let chevron: AnyElement = if is_dir {
-        svg().path(if row.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(14.)).text_color(hex(t.muted)).into_any_element()
+        svg().path(if row.expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(14.)).flex_none().text_color(hex(t.muted)).into_any_element()
     } else {
-        div().w(px(14.)).into_any_element()
+        div().w(px(14.)).flex_none().into_any_element()
     };
     div()
         .id(("explorer-row", ix))
         .debug_selector(|| format!("explorer-row-{ix}"))
         .h(px(22.))
+        .w_full()
         .pl(px(8. + 12. * row.depth as f32))
         .pr_2()
         .flex()
@@ -594,8 +608,8 @@ fn explorer_row(ix: usize, row: &Row, look: RowLook, t: &Theme, cx: &mut Context
         .when(look == RowLook::Focused, |s| s.bg(hex(t.selection)))
         .hover(|s| s.bg(hex(t.hover)))
         .child(chevron)
-        .child(svg().path(if is_dir { "icons/folder.svg" } else { "icons/file.svg" }).size(px(15.)).text_color(if is_dir { hex(t.accent) } else { hex(t.muted) }))
-        .child(SharedString::from(row.entry.name.clone()))
+        .child(svg().path(if is_dir { "icons/folder.svg" } else { "icons/file.svg" }).size(px(15.)).flex_none().text_color(if is_dir { hex(t.accent) } else { hex(t.muted) }))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(row.entry.name.clone())))
         .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, w, cx| {
             cx.stop_propagation();
             this.open_explorer_menu(e.position, Some((menu_path.clone(), is_dir)), w, cx);

@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "Builds, checks and publishes the TextMason installers"
+description = "Builds, checks and publishes the TextMason installers; notices; packages of extensions"
 
 # A workspace of its own: nothing here gets into the app, its Cargo.lock or its notices.
 [workspace]
@@ -17,6 +17,13 @@ tauri-utils = "~2.10.4"
 uuid = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 log = "0.4"
+# preserve_order: index entries keep the order of their fields
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+url = "2"
+
+[dev-dependencies]
+regex = "1"
 
 [profile.dev]
 debug = false

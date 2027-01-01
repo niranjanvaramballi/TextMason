@@ -8,7 +8,7 @@ use super::results_view::RowKind;
 use super::workbench::Workbench;
 use crate::debug::same_path;
 use crate::lsp::{parse_edits, parse_locations, Location};
-use crate::lsp_actions::{code_actions, ranges_touch, signature, symbol_kind, symbols, text_edits, workspace_edits, Signature, Symbol};
+use crate::lsp_actions::{code_actions, command_params, ranges_touch, signature, symbol_kind, symbols, text_edits, workspace_edits, Signature, Symbol};
 use crate::markdown::Block;
 use crate::editor::Motion;
 use crate::state::{EditCmd, Focus};
@@ -69,17 +69,28 @@ struct Applied {
 }
 
 impl Flow {
-    /// Ask the server of document `id`; errors go to the log, as cancelled questions are normal.
+    /// Ask the server of document `id` for the user, who sees an error.
     async fn lsp(&self, id: u64, method: &'static str, params: Value) -> Option<Value> {
-        let answer = self.update(|w, cx| w.lsp_request(id, method, params, cx))??.await.ok()?;
-        match answer {
+        match self.ask_server(id, method, params).await? {
             Ok(v) => Some(v).filter(|v| !v.is_null()),
             Err(e) => {
-                self.update(|w, _| w.lsp_log(&[format!("{method} failed: {e}")]));
                 self.fail(e);
                 None
             }
         }
+    }
+
+    /// A question the user did not ask for, such as signature help while typing: an error only goes to the log.
+    async fn lsp_quietly(&self, id: u64, method: &'static str, params: Value) -> Option<Value> {
+        self.ask_server(id, method, params).await?.ok().filter(|v| !v.is_null())
+    }
+
+    async fn ask_server(&self, id: u64, method: &'static str, params: Value) -> Option<tm_core::Res> {
+        let answer = self.update(|w, cx| w.lsp_request(id, method, params, cx))??.await.ok()?;
+        if let Err(e) = &answer {
+            self.update(|w, _| w.lsp_log(&[format!("{method} failed: {e}")]));
+        }
+        Some(answer)
     }
 
     /// Open documents get one undoable edit each; other files are rewritten with their encoding and line endings.
@@ -317,7 +328,7 @@ impl Workbench {
             // the asking view may be closed by the time the answer comes
             None => drop(tx.send(None)),
             Some((id, _)) => self.flow(cx, move |f| async move {
-                let v = f.lsp(id, "textDocument/documentSymbol", json!({})).await;
+                let v = f.lsp_quietly(id, "textDocument/documentSymbol", json!({})).await;
                 drop(tx.send(v.as_ref().map(symbols)));
                 Some(())
             }),
@@ -395,13 +406,13 @@ impl Workbench {
                 return None;
             }
             let items = list.iter().map(|a| PickItem::new(a["title"].as_str().unwrap_or_default().replace('\n', " "), a["kind"].as_str().unwrap_or_default(), a.clone())).chain(spelling).collect();
-            let mut action = f.pick("Code actions", items).await?.value;
+            let mut action = f.pick_at_caret("Code actions", items).await?.value;
             if let Some((w, at)) = word.filter(|_| ["spelling", "spellingAdd", "spellingIgnore"].iter().any(|k| !action[k].is_null())) {
                 return f.spelling_chosen(id, &w, at, &action).await;
             }
             // a plain Command has its name in `command`, a CodeAction a Command object
             if action["command"].is_string() {
-                f.lsp(id, "workspace/executeCommand", json!({ "command": action["command"], "arguments": action["arguments"] })).await;
+                f.lsp(id, "workspace/executeCommand", command_params(&action)).await;
                 return None;
             }
             let resolves = f.update(|w, _| w.ready_server(id).is_some_and(|s| s["capabilities"]["codeActionProvider"]["resolveProvider"] == true))?;
@@ -415,7 +426,7 @@ impl Workbench {
                 }
             }
             if action["command"].is_object() {
-                f.lsp(id, "workspace/executeCommand", json!({ "command": action["command"]["command"], "arguments": action["command"]["arguments"] })).await;
+                f.lsp(id, "workspace/executeCommand", command_params(&action["command"])).await;
             }
             Some(())
         });
@@ -457,9 +468,13 @@ impl Workbench {
         self.lsp.actions.signature_seq += 1;
         let seq = self.lsp.actions.signature_seq;
         let kind = if trigger.is_some() { 2 } else if again { 3 } else { 1 };
-        let context = json!({ "triggerKind": kind, "triggerCharacter": trigger.map(String::from), "isRetrigger": again });
+        let mut context = json!({ "triggerKind": kind, "isRetrigger": again });
+        // some servers reject null for a field that is merely optional
+        if let Some(c) = trigger {
+            context["triggerCharacter"] = json!(c.to_string());
+        }
         self.flow(cx, move |f| async move {
-            let answer = f.lsp(id, "textDocument/signatureHelp", json!({ "position": at, "context": context })).await.unwrap_or(Value::Null);
+            let answer = f.lsp_quietly(id, "textDocument/signatureHelp", json!({ "position": at, "context": context })).await.unwrap_or(Value::Null);
             f.update(|w, _| {
                 if w.lsp.actions.signature_seq != seq {
                     return;
