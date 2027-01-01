@@ -4,7 +4,7 @@ Extensions add commands, languages, snippets, colour themes, settings, status ba
 features (completion, hover, formatting) to TextMason.
 
 - **Declarative extensions** contain only JSON (languages, grammars, snippets, themes, commands, keys, settings). TextMason reads them itself and **runs no extension code**.
-- **Code extensions** also have a `main` JavaScript file. It runs in the **extension host**, a separate Node.js process (an Electron `utilityProcess`). Extension code never runs in the TextMason window (renderer) or in the main process.
+- **Code extensions** also have a `main` JavaScript file. It runs in the **extension host**, a separate Node.js process. Extension code never runs in the TextMason window (renderer) or in the main process.
 
 Install extensions from the **Marketplace** tab, from a folder, or from a `.zip` file you already have. The
 marketplace has no server: it is a JSON index in a GitHub repository (see [Marketplace](#marketplace)).
@@ -72,7 +72,7 @@ validation and confirmations as **Install from .zip…**. The package must have 
 index entry. Installed extensions with a lower version than the index are marked as having an update.
 
 The index format, how to publish an extension (a pull request to the index repository) and the packaging
-script `scripts/marketplace-entry.mjs` are described in [`marketplace/README.md`](marketplace/README.md).
+command `cargo xtask extension` are described in [`marketplace/README.md`](marketplace/README.md).
 
 ## Package layout
 
@@ -139,9 +139,9 @@ Other extensions are not affected.
 - **languages** — registers a language id with file extensions, file names and display aliases. `configuration` points to a language configuration file: `comments` (`lineComment`, `blockComment`), `brackets`, `autoClosingPairs`, `surroundingPairs` (pairs may be `["(", ")"]` or `{ "open", "close" }`), `wordPattern` and `indentationRules` (regular expressions as strings).
 - **grammars** — syntax colouring for a language, in one of two formats:
   - `"format": "monarch"` — a [Monarch](https://microsoft.github.io/monaco-editor/monarch.html) tokenizer as JSON (regular expressions as strings). See `toml-language/syntaxes/toml.monarch.json`.
-  - `"format": "udl"` — a TextMason User Defined Language definition (the same format as *Language → Define Your Language*, documented in `src/core/udl.mjs`): keywords, comments, strings, numbers, operators and keyword folding. If the language has no `configuration`, comment and bracket rules come from the UDL definition.
+  - `"format": "udl"` — a TextMason User Defined Language definition (the same format as *Language → Define Your Language*): keywords, comments, strings, numbers, operators and keyword folding. If the language has no `configuration`, comment and bracket rules come from the UDL definition.
 - **snippets** — a JSON object `{ "Name": { "prefix", "body", "description" } }` or an array of `{ prefix, body, description }`. `body` is a string or an array of lines; use `$1`, `${1:default}` and `$0` for tab stops.
-- **themes** — a Monaco theme: `{ "base": "vs-dark" | "vs" | "hc-black" | "hc-light", "inherit": true, "rules": [{ "token": "keyword", "foreground": "ff8800" }], "colors": { "editor.background": "#101010" } }`. Choose it with *Extensions: Color Theme from Extension…*; it is stored in the normal `workbench.theme` setting. The theme colours the editor; the rest of the window keeps the TextMason dark palette.
+- **themes** — a theme in Monaco's format: `{ "base": "vs-dark" | "vs" | "hc-black" | "hc-light", "inherit": true, "rules": [{ "token": "keyword", "foreground": "ff8800" }], "colors": { "editor.background": "#101010" } }`. Choose it with *Extensions: Color Theme from Extension…*; it is stored in the normal `workbench.theme` setting. The theme colours the editor; the rest of the window keeps the TextMason dark palette.
 - **settings** — `type` is `string`, `number`, `boolean`, `array` or `object`; `default` must match the type. Users change values in `settings.json`; extensions read them with `workspace.getConfiguration`.
 
 When two enabled extensions contribute the same command id, key, theme id, setting key or a grammar for the
@@ -317,4 +317,4 @@ are therefore **not** enforced by the operating system. Those flags would be a s
    install it again (it replaces the previous copy). *Extensions: Reload Extensions* restarts the extension host.
 3. Watch the **Extension Output** panel tab (channel **Extensions**) for activation messages and errors.
 4. Package it as a `.zip` of the folder to share it, or publish it to the marketplace with
-   `scripts/marketplace-entry.mjs` (see [`marketplace/README.md`](marketplace/README.md)).
+   `cargo xtask extension` (see [`marketplace/README.md`](marketplace/README.md)).

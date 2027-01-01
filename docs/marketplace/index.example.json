@@ -12,8 +12,8 @@
       },
       "permissions": [],
       "download": "https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/dist/textmason-samples.toml-language-1.0.0.zip",
-      "sha256": "79aa88e31fd7f24f098abcb7e095abccaf6b2bb339d0f829ad08ed3bba61f508",
-      "size": 1675,
+      "sha256": "73eed68d82cfda4f9814358387730d0a3c6e3a9a001e3418eead50caf0736152",
+      "size": 1665,
       "homepage": "https://github.com/niranjanvaramballi/textmason-extensions/tree/main/samples/toml-language"
     },
     {
@@ -27,8 +27,8 @@
       },
       "permissions": [],
       "download": "https://raw.githubusercontent.com/niranjanvaramballi/textmason-extensions/main/dist/textmason-samples.word-count-plus-1.0.0.zip",
-      "sha256": "6c9f0b6b52dcd07e9fbb4c5f7af28994c25e870706db9565f6344831078614c9",
-      "size": 1516,
+      "sha256": "01178543852251d050a1ccf3844846e0107f94b522ac9117ba3fa2596e6c05c1",
+      "size": 1513,
       "homepage": "https://github.com/niranjanvaramballi/textmason-extensions/tree/main/samples/word-count-plus"
     }
   ]

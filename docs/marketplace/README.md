@@ -76,17 +76,17 @@ last good copy.
 
 ## Publishing an extension
 
-1. **Package it.** `scripts/marketplace-entry.mjs` (in the TextMason repository; it needs only Node.js 22 or
-   newer) packs a folder into a reproducible zip and prints the entry:
+1. **Package it.** `cargo xtask extension` (run in the TextMason repository; it needs only Rust) packs a folder
+   into a reproducible zip and prints the entry:
 
    ```sh
-   node scripts/marketplace-entry.mjs --pack path/to/my-extension --out acme.my-ext-1.0.0.zip \
+   cargo xtask extension --pack path/to/my-extension --out acme.my-ext-1.0.0.zip \
      --download https://github.com/acme/my-ext/releases/download/v1.0.0/acme.my-ext-1.0.0.zip \
      --homepage https://github.com/acme/my-ext
    ```
 
    To build an entry from a zip you already have:
-   `node scripts/marketplace-entry.mjs acme.my-ext-1.0.0.zip --download <https url> --homepage <https url>`.
+   `cargo xtask extension acme.my-ext-1.0.0.zip --download <https url> --homepage <https url>`.
    Add `--icon <https url>` for an icon. Add `--index path/to/index.json` to add the entry to an index file, or to
    replace an older entry for the same id. Entries stay sorted by id.
 
@@ -107,7 +107,7 @@ To release an update, package the new version, upload it, and open a pull reques
    `main` as the default branch.
 2. Copy into it `index.example.json` (as `index.json`), `index.schema.json`, and the `dist/` folder with the two
    sample zips. The example entries link to `…/textmason-extensions/main/dist/<file>.zip`. If you host the
-   samples somewhere else, run the script again with that `--download` address.
+   samples somewhere else, run the command again with that `--download` address.
 3. Add a short README that says what the repository is and links to the *Publishing an extension* steps above.
    Then protect `main` so that changes need a reviewed pull request.
 4. Optional: add a GitHub Action that validates `index.json` against `index.schema.json` on every pull request

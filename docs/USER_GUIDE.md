@@ -78,7 +78,7 @@ The Search view has three scopes: **Current document**, **All open documents**, 
 `` Ctrl+` `` opens the **Basic** terminal (cmd.exe on Windows, your login shell on macOS/Linux). It is line-based: type a command and press Enter. Full-screen programs need a real terminal. **Open in External Terminal** launches Windows Terminal (or cmd) or Terminal.app in the current folder. A full terminal emulator is planned for the next release.
 
 ## Preview, compare, print
-- `Ctrl+K P` previews Markdown (live) or HTML (refreshes on save) to the side.
+- `Ctrl+K P` previews Markdown live to the side; an HTML page opens in your browser as last saved.
 - `Ctrl+K D` compares the document with the saved file; `Ctrl+K C` compares any two documents (inline or side by side, ignore whitespace, next/previous difference).
 - **File → Print** prints the whole document with syntax colours and line numbers.
 

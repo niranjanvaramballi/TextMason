@@ -6,7 +6,7 @@ TextMason is a desktop code and text editor for Windows, macOS and Linux. It bri
 
 ![TextMason](docs/screens/01-editor-overview.png)
 
-Built with Rust, Tauri and the Monaco editor (MIT). The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
+Written in Rust, drawn directly by your graphics card with [GPUI](https://crates.io/crates/gpui) (Apache-2.0). No web view, no built-in browser. The code is original and clean-room; see `docs/SPEC.md` §3 for the IP rules.
 
 ---
 
@@ -27,21 +27,21 @@ Built with Rust, Tauri and the Monaco editor (MIT). The code is original and cle
 
 ## Installation files
 
-Version 0.3.0, built on the Rust engine. Download the file for your system from [`releases/0.3.0`](releases/0.3.0).
+Version 0.4.0, written entirely in Rust. Download the file for your system from [`releases/0.4.0`](releases/0.4.0).
 
 | File | System | What it is | Size |
 |---|---|---|---|
-| `TextMason_0.3.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 7 MB |
-| `TextMason_0.3.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
-| `TextMason_0.3.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
-| `TextMason_0.3.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image | 8 MB |
-| `TextMason_0.3.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 8 MB |
-| `TextMason_0.3.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 9 MB |
-| `TextMason-0.3.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 9 MB |
+| `TextMason_0.4.0_x64-setup.exe` | Windows 10/11, 64-bit | Standard installer, no admin rights needed. **Most people should use this.** | 6 MB |
+| `TextMason_0.4.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
+| `TextMason_0.4.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
+| `TextMason_0.4.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image | 7 MB |
+| `TextMason_0.4.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 8 MB |
+| `TextMason_0.4.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 12 MB |
+| `TextMason-0.4.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 12 MB |
 
-TextMason uses the web view already built into your system (WebView2 on Windows, WebKit on macOS, WebKitGTK on Linux), which keeps the installers small. On Windows 10 the installer downloads WebView2 if it is missing; Windows 11 already has it.
+Nothing else has to be installed. The sizes are those of the download.
 
-> **Unsigned builds.** Version 0.3.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it.
+> **Unsigned builds.** Version 0.4.0 is not yet code-signed, so Windows and macOS show a warning the first time you open it. The steps below show how to get past it.
 
 ---
 
@@ -49,10 +49,10 @@ TextMason uses the web view already built into your system (WebView2 on Windows,
 
 **[Step-by-step installation guide](docs/INSTALL.md)** for Windows, macOS and Linux, with uninstalling and troubleshooting. In short:
 
-- **Windows:** run `TextMason_0.3.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
+- **Windows:** run `TextMason_0.4.0_x64-setup.exe`. At **Windows protected your PC**, click **More info**, then **Run anyway**.
 - **macOS:** open the `.dmg`, drag TextMason to **Applications** and open it once. Then click **Open Anyway** in **System Settings → Privacy & Security**.
-- **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.3.0_amd64.deb`
-- **Fedora:** `sudo dnf install ./TextMason-0.3.0-1.x86_64.rpm`
+- **Ubuntu 22.04+, Debian 12+, Mint 21+:** `sudo apt install ./TextMason_0.4.0_amd64.deb`
+- **Fedora:** `sudo dnf install ./TextMason-0.4.0-1.x86_64.rpm`
 
 ### Upgrading from 0.1.0
 The first time you start it after 0.1.0, TextMason copies your settings, unsaved files, backups, personal dictionary and trusted folders from 0.1.0. The old copies are left where they were, and nothing already set in the new version is overwritten. Extensions are not copied; install them again so you can confirm their permissions. The portable version always starts with its own settings.
@@ -100,7 +100,7 @@ Code intelligence and debugging use the standard language servers and debug adap
 | | Safe opening | Files that don't decode cleanly open read-only, so a save can't damage hidden bytes |
 | | `.editorconfig` | Indentation, line endings, charset, trimming, final newline |
 | | Large files | Viewer for files over 32 MB: instant first page, go to line, search |
-| | Hex View | Binary files open in hex; toggle any file with `Ctrl+K H` |
+| | Hex View | Binary files open in hex, and single bytes can be changed; toggle any file with `Ctrl+K H` |
 | | Hot exit and session restore | Unsaved work (including untitled documents), folder, tabs, splits and carets come back after restart |
 | | Safe save | Backups of previous versions; changes made outside TextMason are detected |
 | **Navigation and search** | Command palette | `Ctrl+Shift+P` runs any command |
@@ -129,12 +129,12 @@ Code intelligence and debugging use the standard language servers and debug adap
 | | Finds Git automatically | PATH plus the standard install folders; **Locate Git Executable…** or `git.path` to choose |
 | **Compare and preview** | Document compare | With the saved version or any other document, inline or side by side |
 | | Folder and binary compare | Compare two folders or two binary files |
-| | Preview | Live Markdown preview, HTML preview |
+| | Preview | Live Markdown preview; HTML pages open in your browser |
 | | Print | Syntax colors and line numbers |
 | **Extensions** | Install from `.zip` | Commands, languages, grammars, snippets, themes |
 | | Permissions | You approve before an extension can run programs or use the network |
 | **Security and privacy** | Workspace trust | A new folder's settings, language servers and debug configurations can't run programs until you trust it |
-| | Privacy | Sandboxed UI, no telemetry, nothing downloaded or sent unless you ask |
+| | Privacy | No telemetry, nothing downloaded or sent unless you ask |
 | **Customization** | Themes | Dark, light, high contrast |
 | | Settings and keybindings | Settings UI, JSON settings, custom shortcuts (`docs/KEYMAP.md`) |
 | | Backup and restore | Settings, keybindings, macros, clips, tools, snippets and languages in one file |
@@ -143,14 +143,14 @@ Code intelligence and debugging use the standard language servers and debug adap
 
 ## For developers
 
-Requires [Rust](https://rustup.rs) (stable) and Node.js 22.15+. On Linux, see the packages in `docs/BUILD.md`.
+Requires [Rust](https://rustup.rs) (stable). Node.js 22.15+ is needed only for the extension tests. On Linux, see the packages in `docs/BUILD.md`.
 
 ```bash
-npm ci
-npm run verify    # UI unit tests, license check, all Rust tests
-npm run build     # installers for this system, in target/release/bundle/
+cargo run -p textmason-native                                            # start it
+cargo test --workspace --features textmason-native/test-support          # all tests
+cargo xtask package                                                      # installers for this system
 ```
-CI, UI acceptance tests and signing are described in `docs/BUILD.md`.
+CI, releases and signing are described in `docs/BUILD.md`.
 
 ### Documents
 | File | What it is |
@@ -165,12 +165,11 @@ CI, UI acceptance tests and signing are described in `docs/BUILD.md`.
 
 ### Layout
 ```
-crates/         Back end in Rust: files, search, Git, terminal, spelling, trust, language servers, debugger, extensions, AI, remote
-src-tauri/      The app: window, menu, dialogs, and routing between the UI and the crates
-native/         The new UI in Rust (GPUI), in development
-src/renderer/   The current UI, on Monaco
-src/core/       Pure logic used by the current UI
-test/           UI unit tests and the acceptance tests that drive the real app
+native/         The app: editor, views and windows, in Rust on GPUI
+crates/         Services in Rust: files, search, Git, terminal, spelling, trust, language servers, debugger, extensions, AI, remote
+crates/tm-ext/host/   The extension host. JavaScript, because extensions are written in JavaScript
+xtask/          Builds and checks the installers
+assets/         Icons
 ```
 
 ## License

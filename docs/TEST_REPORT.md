@@ -1,6 +1,6 @@
 # TextMason 0.1.0 — Test Report
 
-> Written for version 0.1.0, which was built on Electron. Requirements and test IDs still apply; paths under `src/main`, `src/indexer` and `src/preload` now live in Rust, in `crates/` and `src-tauri/`.
+> Written for version 0.1.0, which was built on Electron. Requirements and test IDs still apply; the code is now Rust: the app in `native/`, the services in `crates/`. Mentions of Monaco, `src/` and npm describe the old app. Today's acceptance tests are in [native/UAT-MAP.md](native/UAT-MAP.md).
 
 | | |
 |---|---|

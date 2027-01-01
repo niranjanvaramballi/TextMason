@@ -502,13 +502,4 @@ mod tests {
         assert_eq!((own.as_str(), title_of(&own)), ("native:Explorer: Refresh", Some("Explorer: Refresh")));
         assert_eq!((id_of(""), title_of("nope"), title_of("native:nope")), (None, None, None));
     }
-
-    #[test]
-    fn the_menus_match_the_shared_description() {
-        // the web UI's menu file, as long as it is there
-        let Ok(text) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src-tauri/data/menu.json")) else { return };
-        for (label, id, _) in commands().into_iter().filter(|c| !["app.quit", "edit.cut", "edit.copy", "edit.paste", "window.minimize"].contains(&c.1)) {
-            assert!(text.contains(&format!("\"{id}\"")) && text.contains(&label), "{label} ({id})");
-        }
-    }
 }

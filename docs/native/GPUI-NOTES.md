@@ -1,7 +1,7 @@
-# GPUI notes (native UI, phase 1)
+# GPUI notes
 
-Research for replacing the web UI (JavaScript, CSS, Monaco, xterm) with GPUI, the GPU UI framework from the Zed
-editor. Checked on 2026-12-19.
+How the app uses GPUI, the GPU UI framework from the Zed editor, and how `native/` is built up. Since version 0.4.0
+this is the app; up to 0.3.0 the UI was JavaScript in a web view. Facts about GPUI checked on 2026-12-19.
 
 ## How GPUI is consumed
 
@@ -78,13 +78,13 @@ This container has 2 cores, no GPU and Rust 1.97. The answer is yes, with one lo
 ## Architecture of `native/`
 
 - The service crates (`tm-files`, `tm-search`, `tm-git`, `tm-term`, `tm-spell`, `tm-lsp`, `tm-dap`, `tm-ext`,
-  `tm-ai`, `tm-remote`, `tm-trust`) are linked in-process. `services::route` is the same chain as `src-tauri`'s
-  dispatcher, and `Services::call` runs a channel on a tokio runtime. The returned future can be awaited from GPUI's
+  `tm-ai`, `tm-remote`, `tm-trust`) are linked in-process. `services::route` passes a channel to the crate
+  that owns it, and `Services::call` runs a channel on a tokio runtime. The returned future can be awaited from GPUI's
   executor. There is no IPC layer.
 - `host::NativeHost` implements `tm_core::Host`:
   - `emit` sends into a channel that the workbench drains.
-  - `user_data` uses the same folder logic as the Tauri app (portable marker, otherwise
-    `<data dir>/com.textmason.app`), so both apps share settings while they are built in parallel.
+  - `user_data` is the folder that versions up to 0.3.0 used (portable marker, otherwise
+    `<data dir>/com.textmason.app`), so an upgrade keeps everything.
   - `ask` shows an `rfd` message box on Windows and macOS. On Linux, where `rfd` needs `zenity`, the window shows the
     question (`Workbench::on_question`).
 - Starting and ending:

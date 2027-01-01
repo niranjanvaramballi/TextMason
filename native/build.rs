@@ -33,13 +33,13 @@ BEGIN
   END
 END
 "#,
-        icon = file("../src-tauri/icons/icon.ico"),
+        icon = file("../assets/icons/icon.ico"),
     )
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+    println!("cargo:rerun-if-changed=../assets/icons/icon.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
