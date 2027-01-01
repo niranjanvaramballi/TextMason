@@ -35,7 +35,7 @@ Version 0.4.0, written entirely in Rust. Download the file for your system from 
 | `TextMason_0.4.0_x64_en-US.msi` | Windows 10/11, 64-bit | MSI package for company or managed installs (Group Policy, Intune, SCCM) | 8 MB |
 | `TextMason_0.4.0_x64-portable.zip` | Windows 10/11, 64-bit | Portable version: no installer, no admin rights; settings stay in its own folder (USB stick) | 8 MB |
 | `TextMason_0.4.0_aarch64.dmg` | macOS 11+, Apple Silicon (M1 or later) | Disk image | 7 MB |
-| `TextMason_0.3.0_x64.dmg` (in [`releases/0.3.0`](releases/0.3.0)) | macOS 10.15+, Intel | Disk image; 0.4.0 follows shortly | 8 MB |
+| `TextMason_0.4.0_x64.dmg` | macOS 10.15+, Intel | Disk image | 8 MB |
 | `TextMason_0.4.0_amd64.deb` | Ubuntu 22.04+, Debian 12+, Mint 21+ (64-bit) | Package | 12 MB |
 | `TextMason-0.4.0-1.x86_64.rpm` | Fedora, openSUSE Tumbleweed (64-bit) | Package | 12 MB |
 

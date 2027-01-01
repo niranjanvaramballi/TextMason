@@ -12,7 +12,7 @@ TextMason is not code-signed yet, so Windows and macOS warn you the first time y
 | Windows, company-managed install | [TextMason_0.4.0_x64_en-US.msi](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason_0.4.0_x64_en-US.msi) |
 | Windows, no installation (USB stick) | [TextMason_0.4.0_x64-portable.zip](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason_0.4.0_x64-portable.zip) |
 | Mac with an Apple chip (M1 or later) | [TextMason_0.4.0_aarch64.dmg](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason_0.4.0_aarch64.dmg) |
-| Mac with an Intel processor | [TextMason_0.3.0_x64.dmg](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.3.0/TextMason_0.3.0_x64.dmg) (0.4.0 follows shortly) |
+| Mac with an Intel processor | [TextMason_0.4.0_x64.dmg](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason_0.4.0_x64.dmg) |
 | Ubuntu 22.04+, Debian 12+, Linux Mint 21+ | [TextMason_0.4.0_amd64.deb](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason_0.4.0_amd64.deb) |
 | Fedora, openSUSE Tumbleweed | [TextMason-0.4.0-1.x86_64.rpm](https://github.com/niranjanvaramballi/TextMason/raw/main/releases/0.4.0/TextMason-0.4.0-1.x86_64.rpm) |
 
@@ -74,7 +74,7 @@ Your settings are kept in a `data` folder next to `textmason.exe`. Leave the fil
 The Apple Silicon version needs macOS 11 or later, and the Intel version macOS 10.15 or later. Automated tests run only on a current macOS.
 
 1. Check which Mac you have: **Apple menu → About This Mac**. "Chip: Apple M…" means Apple Silicon; "Processor: Intel" means Intel.
-2. Download `TextMason_0.4.0_aarch64.dmg` for Apple Silicon, or the Intel file from the table above.
+2. Download `TextMason_0.4.0_aarch64.dmg` for Apple Silicon, or `TextMason_0.4.0_x64.dmg` for Intel.
 3. Double-click the `.dmg` file. If the licence appears, click **Agree**.
 4. Drag **TextMason** onto the **Applications** folder.
 5. Eject the TextMason disk image in Finder.
