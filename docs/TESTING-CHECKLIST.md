@@ -53,3 +53,9 @@ Tick each box when the result matches. If it does not, note the step number, wha
 ## Result
 - [ ] All steps passed: the build is ready to share.
 - [ ] Problems found (step numbers and notes): ______________________________________________
+
+## Tried by hand
+
+| Version | Date | System | Result |
+|---|---|---|---|
+| 0.4.0 | 2027-01-01 | Owner's PC | Works (general use; the steps above were not recorded one by one) |
